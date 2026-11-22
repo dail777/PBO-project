@@ -1,0 +1,414 @@
+# Backend ARAHIN — Your Personal Manager
+
+Backend REST API untuk project ARAHIN/Jadwal Craft. Backend dibuat menggunakan **Node.js, Express, dan PostgreSQL**, dengan struktur **MVC**, class/model OOP, serta koneksi database berpola **Singleton**.
+
+## Fitur yang tersedia
+
+- Registrasi, login, logout, dan endpoint profil pengguna.
+- Role `user` dan `admin`.
+- CRUD tipe kegiatan: nama, warna, dan prioritas (1 tinggi, 2 sedang, 3 rendah).
+- CRUD jadwal, pencarian, filter tipe kegiatan, kalender berdasarkan rentang tanggal.
+- Deteksi bentrok waktu sebelum jadwal disimpan atau diperbarui.
+- Rutinitas harian, mingguan, atau bulanan.
+- Rekap jumlah kegiatan, total durasi, dan rangkuman per tipe kegiatan.
+- Pengaturan notifikasi, daftar jadwal mendatang, dan log notifikasi.
+- Backup/ekspor JSON dan impor JSON.
+- Ganti username/password, reset data jadwal, dan hapus akun.
+- Unduh rekap jadwal ke CSV, Excel (.xlsx), PDF, atau Word (.docx).
+- Pembatasan akses berdasarkan pemilik data dan role.
+
+## 1. Persiapan
+
+Pastikan sudah terpasang:
+
+1. Node.js versi 18 atau lebih baru.
+2. PostgreSQL (misalnya melalui PostgreSQL installer atau pgAdmin).
+3. VS Code atau editor kode lainnya.
+
+Buat database PostgreSQL bernama `arahin_db` melalui pgAdmin atau SQL:
+
+```sql
+CREATE DATABASE arahin_db;
+```
+
+## 2. Instalasi backend
+
+Buka terminal pada folder `ARAHIN-backend`, kemudian jalankan:
+
+```bash
+npm install
+```
+
+Salin `.env.example` menjadi `.env`.
+
+Windows CMD:
+
+```cmd
+copy .env.example .env
+```
+
+PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Buka `.env`, lalu sesuaikan konfigurasi PostgreSQL. Contoh:
+
+```env
+PORT=3000
+NODE_ENV=development
+FRONTEND_ORIGIN=http://127.0.0.1:5500,http://localhost:5500
+
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=arahin_db
+DB_USER=postgres
+DB_PASSWORD=password_postgres_kamu
+DB_SSL=false
+
+JWT_SECRET=ganti_dengan_string_acak_panjang_minimal_32_karakter
+JWT_EXPIRES_IN=7d
+BCRYPT_ROUNDS=12
+```
+
+`JWT_SECRET` harus diganti dengan string acak milikmu dan minimal 32 karakter. Jangan membagikan file `.env` atau mengunggahnya ke GitHub.
+
+## 3. Membuat tabel database
+
+Setelah database `arahin_db` dibuat dan `.env` benar, jalankan:
+
+```bash
+npm run db:init
+```
+
+Perintah tersebut menjalankan `database/schema.sql` dan membuat tabel beserta relasinya. Tidak perlu membuat tabel satu per satu secara manual.
+
+## 4. Menjalankan backend
+
+```bash
+npm run dev
+```
+
+Atau untuk menjalankan biasa:
+
+```bash
+npm start
+```
+
+API berjalan pada:
+
+```text
+http://localhost:3000
+```
+
+Tes endpoint kesehatan melalui browser:
+
+```text
+http://localhost:3000/api/health
+```
+
+Jika berhasil, server mengembalikan pesan `ARAHIN API aktif.`
+
+## 5. Membuat akun admin
+
+Pendaftaran publik selalu menghasilkan role `user`. Setelah membuat akun yang akan dijadikan admin, jalankan SQL berikut melalui pgAdmin/Query Tool:
+
+```sql
+UPDATE users
+SET role = 'admin'
+WHERE email = 'email-admin-kamu@example.com';
+```
+
+Admin tersebut harus login kembali agar token dan role terbarui. Endpoint pengelolaan daftar pengguna hanya dapat diakses role `admin`.
+
+## 6. Struktur folder
+
+```text
+ARAHIN-backend/
+├── database/
+│   └── schema.sql
+├── examples/
+│   └── api-client.js
+├── scripts/
+│   └── init-db.js
+├── src/
+│   ├── config/
+│   │   └── database.js
+│   ├── models/
+│   │   ├── User.js
+│   │   ├── Session.js
+│   │   ├── ActivityType.js
+│   │   ├── Schedule.js
+│   │   └── Notification.js
+│   ├── services/
+│   │   ├── AuthService.js
+│   │   ├── ConflictService.js
+│   │   ├── ScheduleService.js
+│   │   └── RecapService.js
+│   ├── controllers/
+│   ├── routes/
+│   ├── middlewares/
+│   ├── utils/
+│   ├── app.js
+│   └── server.js
+├── .env.example
+├── .gitignore
+├── package.json
+└── README.md
+```
+
+## 7. Endpoint API
+
+Semua endpoint di bawah menggunakan prefix `http://localhost:3000/api`.
+Endpoint yang memerlukan login harus menyertakan header:
+
+```http
+Authorization: Bearer TOKEN_HASIL_LOGIN
+```
+
+### Autentikasi
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| POST | `/auth/register` | Registrasi user |
+| POST | `/auth/login` | Login dengan username/email |
+| POST | `/auth/logout` | Logout dan menonaktifkan sesi |
+| GET | `/auth/me` | Melihat akun yang sedang login |
+
+Contoh registrasi:
+
+```json
+{
+  "username": "ghiyas",
+  "email": "ghiyas@example.com",
+  "password": "password123"
+}
+```
+
+Contoh login:
+
+```json
+{
+  "identity": "ghiyas",
+  "password": "password123"
+}
+```
+
+Response login/registrasi berisi `data.user` dan `data.token`. Simpan token di frontend (contoh helper memakai `sessionStorage`), lalu kirim sebagai Bearer token untuk request berikutnya.
+
+### Pengguna dan admin
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| PATCH | `/users/me/username` | Ganti username |
+| PATCH | `/users/me/password` | Ganti password |
+| DELETE | `/users/me/data` | Reset jadwal, kategori, dan riwayat notifikasi (akun tetap ada) |
+| DELETE | `/users/me` | Hapus akun (memerlukan password) |
+| GET | `/users/admin/users` | Daftar user (admin) |
+| PATCH | `/users/admin/users/:id/role` | Ubah role (admin) |
+
+Contoh ubah password:
+
+```json
+{
+  "currentPassword": "password123",
+  "newPassword": "passwordBaru123"
+}
+```
+
+### Tipe kegiatan
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/activity-types` | Daftar tipe kegiatan milik user |
+| POST | `/activity-types` | Tambah tipe kegiatan |
+| PUT | `/activity-types/:id` | Ubah tipe kegiatan |
+| DELETE | `/activity-types/:id` | Hapus tipe kegiatan jika belum dipakai jadwal |
+
+Contoh body:
+
+```json
+{
+  "name": "Kuliah",
+  "color": "#2563EB",
+  "priority": 1
+}
+```
+
+Prioritas: `1` = tinggi, `2` = sedang, `3` = rendah. Saat user mendaftar, beberapa tipe awal (Kuliah, Kerja, Olahraga, Organisasi, Lomba, Pribadi) otomatis dibuat.
+
+### Jadwal
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/schedules?from=2026-11-01&to=2026-11-30` | Jadwal dalam rentang tanggal |
+| GET | `/schedules/search?from=...&to=...&q=kuliah` | Cari/filter jadwal |
+| GET | `/schedules/:id` | Detail satu jadwal |
+| POST | `/schedules` | Tambah jadwal |
+| PUT | `/schedules/:id` | Ubah seluruh data jadwal |
+| DELETE | `/schedules/:id` | Hapus jadwal atau seluruh seri rutinitas |
+| POST | `/schedules/check-conflicts` | Periksa bentrok tanpa menyimpan |
+
+Body tambah jadwal:
+
+```json
+{
+  "activity_type_id": "UUID_TIPE_KEGIATAN",
+  "title": "Pemrograman Berorientasi Objek",
+  "description": "Pertemuan di kelas",
+  "schedule_date": "2026-11-24",
+  "start_time": "07:30",
+  "end_time": "10:00",
+  "is_routine": false
+}
+```
+
+Contoh jadwal rutin:
+
+```json
+{
+  "activity_type_id": "UUID_TIPE_KEGIATAN",
+  "title": "Olahraga pagi",
+  "description": "Lari pagi",
+  "schedule_date": "2026-11-24",
+  "start_time": "06:00",
+  "end_time": "07:00",
+  "is_routine": true,
+  "repeat_type": "weekly",
+  "repeat_days": [2, 4, 6],
+  "repeat_until": "2027-02-24"
+}
+```
+
+`repeat_days` menggunakan angka ISO: 1 Senin, 2 Selasa, ..., 7 Minggu. Jika `is_routine` bernilai `true` tetapi `repeat_type` tidak dikirim, backend menggunakan default `weekly` pada hari yang sama dengan tanggal awal. Jika `repeat_until` tidak dikirim, default-nya satu tahun setelah tanggal awal. Batas rentang rutinitas adalah dua tahun.
+
+Pada response daftar jadwal, jadwal rutin dikembangkan menjadi kemunculan per tanggal dan memiliki `occurrence_date` serta `occurrence_id`. `id` tetap menunjuk jadwal induk. Update/delete pada versi ini berlaku untuk seluruh seri rutinitas, bukan hanya satu kemunculan.
+
+Jika jadwal bertabrakan, API mengembalikan HTTP `409` dengan `details.conflicts` berisi jadwal yang bentrok. Backend tidak menghapus atau membatalkan jadwal lain secara otomatis.
+
+### Rekap
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/recap?from=2026-11-01&to=2026-11-30` | Rekap periode |
+| GET | `/recap/export?from=2026-11-01&to=2026-11-30&format=xlsx` | Unduh rekap (csv, xlsx, pdf, docx) |
+
+Response mencakup jumlah kegiatan, total durasi, ringkasan prioritas, jumlah/durasi per tipe kegiatan, dan daftar jadwal pada periode tersebut. Untuk export, ubah `format` menjadi `csv`, `xlsx`, `pdf`, atau `docx`. Format `.xls` lama belum didukung; gunakan `.xlsx` yang bisa dibuka di Microsoft Excel.
+
+### Notifikasi
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/notifications/settings` | Melihat pengaturan |
+| PUT | `/notifications/settings` | Mengubah pengaturan |
+| GET | `/notifications/upcoming?days=7` | Jadwal mendatang |
+| GET | `/notifications/logs` | Riwayat notifikasi |
+| POST | `/notifications/logs` | Mencatat hasil notifikasi di frontend |
+
+Contoh pengaturan:
+
+```json
+{
+  "enabled": true,
+  "reminder_minutes": 15
+}
+```
+
+**Catatan:** backend menyediakan data jadwal mendatang dan pengaturan pengingat. Notifikasi browser perlu ditampilkan oleh frontend menggunakan Browser Notification API. Untuk notifikasi push saat browser tertutup, project masih perlu integrasi Web Push, service worker, dan penyimpanan subscription.
+
+### Backup dan impor
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/backup/export` | Unduh backup JSON |
+| POST | `/backup/import` | Impor backup JSON |
+
+Export mengirim file JSON. Untuk import, kirim isi JSON backup sebagai request body dengan `Content-Type: application/json`. Import menggabungkan tipe kegiatan berdasarkan nama dan menambahkan jadwal ke akun yang sedang login. Lakukan ekspor cadangan sebelum mencoba import. Fitur reset data tersedia di `DELETE /users/me/data`; fitur ini menghapus jadwal, tipe kegiatan, dan log notifikasi milik akun, lalu membuat ulang tipe kegiatan awal.
+
+## 8. Menghubungkan ke frontend HTML/CSS/JavaScript
+
+File contoh tersedia di `examples/api-client.js`. Salin ke folder JavaScript frontend, lalu tambahkan sebelum script utama di HTML:
+
+```html
+<script src="js/api-client.js"></script>
+<script src="js/main.js"></script>
+```
+
+Contoh login dari file JavaScript frontend:
+
+```javascript
+async function handleLogin(event) {
+  event.preventDefault();
+
+  const identity = document.querySelector('#username').value;
+  const password = document.querySelector('#password').value;
+
+  try {
+    const user = await ArahInAPI.login({ identity, password });
+    console.log('Login berhasil:', user);
+    window.location.href = 'dashboard.html';
+  } catch (error) {
+    alert(error.message);
+  }
+}
+```
+
+Contoh mengambil jadwal bulan tertentu:
+
+```javascript
+async function loadSchedules() {
+  try {
+    const result = await ArahInAPI.getSchedules('2026-11-01', '2026-11-30');
+    console.log(result.data.schedules);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+```
+
+Contoh menambahkan jadwal:
+
+```javascript
+async function addSchedule() {
+  try {
+    const result = await ArahInAPI.createSchedule({
+      activity_type_id: 'UUID_TIPE_KEGIATAN',
+      title: 'Kuliah PBO',
+      schedule_date: '2026-11-24',
+      start_time: '07:30',
+      end_time: '10:00',
+      is_routine: false
+    });
+    console.log(result.data.schedule);
+  } catch (error) {
+    if (error.status === 409) {
+      console.log('Jadwal bentrok:', error.details?.conflicts);
+      alert('Jadwal bertabrakan dengan kegiatan lain.');
+      return;
+    }
+    alert(error.message);
+  }
+}
+```
+
+Sesuaikan `API_BASE_URL` dalam `examples/api-client.js` jika backend nantinya di-deploy ke server lain.
+
+## 9. Pengamanan penting
+
+- Jangan pernah menaruh `JWT_SECRET`, password database, atau kredensial server di frontend.
+- Password user disimpan dalam bentuk hash bcrypt, bukan teks biasa.
+- Query database menggunakan parameter SQL, bukan menggabungkan input user secara langsung.
+- Setiap jadwal dan tipe kegiatan dibatasi berdasarkan `user_id` pemiliknya.
+- Batasi `FRONTEND_ORIGIN` hanya untuk alamat frontend yang digunakan.
+- Gunakan HTTPS saat deployment.
+- Untuk deployment, gunakan secret dan password database yang kuat serta aktifkan SSL PostgreSQL bila penyedia database mewajibkannya.
+
+## 10. Catatan cakupan versi awal
+
+- Role admin dibuat melalui perubahan role pada database. Pendaftaran publik tidak dapat memilih role admin.
+- Notifikasi belum mengirim push ke perangkat secara mandiri; frontend perlu menampilkan Browser Notification. Web Push dapat ditambahkan sebagai pengembangan berikutnya.
+- Rutinitas diimplementasikan sebagai jadwal induk dengan kemunculan virtual pada rentang tanggal. Mengedit/menghapus berarti mengubah/menghapus seluruh seri.
+- Rangkuman dihitung langsung dari data jadwal dan tidak disimpan sebagai tabel tersendiri.
+
+Backend ini adalah fondasi API. GUI dari Figma/PDF belum otomatis terhubung; anggota frontend perlu memanggil endpoint menggunakan helper JavaScript yang disediakan.
