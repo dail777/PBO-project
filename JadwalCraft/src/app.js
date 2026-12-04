@@ -1,11 +1,13 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const path = require('path');
 const { notFound, errorHandler } = require('./middlewares/errorHandler');
 
 const app = express();
 
-const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://127.0.0.1:5500,http://localhost:5500')
+const allowedOrigins = (process.env.FRONTEND_ORIGIN
+  || 'http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:5510,http://localhost:5510')
   .split(',').map((origin) => origin.trim()).filter(Boolean);
 app.use(helmet());
 app.use(cors({
@@ -17,6 +19,7 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/api/health', (req, res) => {
   res.json({ success: true, message: 'ARAHIN API aktif.', timestamp: new Date().toISOString() });

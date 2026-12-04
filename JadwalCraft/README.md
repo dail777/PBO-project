@@ -33,24 +33,25 @@ CREATE DATABASE arahin_db;
 
 ## 2. Instalasi backend
 
-Buka terminal pada folder `ARAHIN-backend`, kemudian jalankan:
+Buka terminal pada root repository (folder yang berisi `JadwalCraft`), lalu masuk ke folder backend:
 
-```bash
+```powershell
+Set-Location .\JadwalCraft
 npm install
 ```
 
-Salin `.env.example` menjadi `.env`.
+Jika `.env` belum ada, salin `.env.example` menjadi `.env`.
 
 Windows CMD:
 
 ```cmd
-copy .env.example .env
+if not exist .env copy .env.example .env
 ```
 
 PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Buka `.env`, lalu sesuaikan konfigurasi PostgreSQL. Contoh:
@@ -58,7 +59,7 @@ Buka `.env`, lalu sesuaikan konfigurasi PostgreSQL. Contoh:
 ```env
 PORT=3000
 NODE_ENV=development
-FRONTEND_ORIGIN=http://127.0.0.1:5500,http://localhost:5500
+FRONTEND_ORIGIN=http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:5510,http://localhost:5510
 
 DB_HOST=localhost
 DB_PORT=5432
@@ -72,7 +73,7 @@ JWT_EXPIRES_IN=7d
 BCRYPT_ROUNDS=12
 ```
 
-`JWT_SECRET` harus diganti dengan string acak milikmu dan minimal 32 karakter. Jangan membagikan file `.env` atau mengunggahnya ke GitHub.
+`JWT_SECRET` harus diganti dengan string acak milikmu dan minimal 32 karakter. Jangan membagikan file `.env` atau mengunggahnya ke GitHub. `FRONTEND_ORIGIN` di atas mengizinkan Live Server pada port 5500 dan preview pada port 5510.
 
 ## 3. Membuat tabel database
 
@@ -326,7 +327,27 @@ Contoh pengaturan:
 
 Export mengirim file JSON. Untuk import, kirim isi JSON backup sebagai request body dengan `Content-Type: application/json`. Import menggabungkan tipe kegiatan berdasarkan nama dan menambahkan jadwal ke akun yang sedang login. Lakukan ekspor cadangan sebelum mencoba import. Fitur reset data tersedia di `DELETE /users/me/data`; fitur ini menghapus jadwal, tipe kegiatan, dan log notifikasi milik akun, lalu membuat ulang tipe kegiatan awal.
 
-## 8. Menghubungkan ke frontend HTML/CSS/JavaScript
+## 8. Menjalankan frontend dan backend
+
+Frontend Jadwal Craft tersedia pada folder `public/` dan disajikan langsung oleh Express. Langkah lengkap untuk menjalankan aplikasi:
+
+```powershell
+cd .\JadwalCraft
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+npm install
+npm run db:init
+npm run dev
+```
+
+Buat database `arahin_db` dan sesuaikan kredensial PostgreSQL serta `JWT_SECRET` di `.env` sebelum menjalankan `npm run db:init`. Inisialisasi database cukup dilakukan sekali (atau setelah schema berubah). `npm run dev` menjalankan backend dan menyajikan frontend pada origin yang sama. Buka `http://localhost:3000` untuk mendaftar atau masuk; cek `http://localhost:3000/api/health` untuk memastikan API aktif.
+
+Jika frontend dijalankan terpisah dengan VS Code Live Server pada port 5500 atau 5510, aplikasi otomatis mengirim request ke `http://<host>:3000/api`. Pastikan backend tetap berjalan dan `FRONTEND_ORIGIN` di `.env` memuat origin persis yang dipakai frontend. Setelah mengubah `.env`, hentikan lalu jalankan ulang `npm run dev`. Untuk port lain atau backend di host berbeda, atur `window.JADWAL_CRAFT_API_BASE` sebelum `/app.js` dimuat.
+
+Frontend memanggil API untuk autentikasi, kalender, jadwal dan kategori, rekap, ekspor, serta pengaturan pengingat. Jadwal berulang yang diubah atau dihapus akan mengubah seluruh seri, sesuai perilaku API.
+
+Jika frontend dijalankan pada origin terpisah, atur `FRONTEND_ORIGIN` di `.env` ke origin frontend tersebut dan ubah `window.JADWAL_CRAFT_API_BASE` sebelum script `/app.js` dimuat bila API tidak berada di `/api`.
+
+### Contoh helper API untuk frontend lain
 
 File contoh tersedia di `examples/api-client.js`. Salin ke folder JavaScript frontend, lalu tambahkan sebelum script utama di HTML:
 
@@ -411,4 +432,4 @@ Sesuaikan `API_BASE_URL` dalam `examples/api-client.js` jika backend nantinya di
 - Rutinitas diimplementasikan sebagai jadwal induk dengan kemunculan virtual pada rentang tanggal. Mengedit/menghapus berarti mengubah/menghapus seluruh seri.
 - Rangkuman dihitung langsung dari data jadwal dan tidak disimpan sebagai tabel tersendiri.
 
-Backend ini adalah fondasi API. GUI dari Figma/PDF belum otomatis terhubung; anggota frontend perlu memanggil endpoint menggunakan helper JavaScript yang disediakan.
+Frontend bawaan memakai API backend secara langsung; helper `examples/api-client.js` tetap tersedia untuk implementasi frontend alternatif.
