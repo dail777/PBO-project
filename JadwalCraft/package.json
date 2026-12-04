@@ -1,7 +1,7 @@
 {
-  "name": "arahin-backend",
+  "name": "JadwalCraft-backend",
   "version": "1.0.0",
-  "description": "Backend aplikasi ARAHIN - Your Personal Manager",
+  "description": "Backend aplikasi JADWALCRAFT - Your Personal Manager",
   "main": "src/server.js",
   "type": "commonjs",
   "scripts": {

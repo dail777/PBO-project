@@ -25,10 +25,10 @@ Pastikan sudah terpasang:
 2. PostgreSQL (misalnya melalui PostgreSQL installer atau pgAdmin).
 3. VS Code atau editor kode lainnya.
 
-Buat database PostgreSQL bernama `arahin_db` melalui pgAdmin atau SQL:
+Buat database PostgreSQL bernama `jadwalCraft_db` melalui pgAdmin atau SQL:
 
 ```sql
-CREATE DATABASE arahin_db;
+CREATE DATABASE JadwalCraft_db;
 ```
 
 ## 2. Instalasi backend
