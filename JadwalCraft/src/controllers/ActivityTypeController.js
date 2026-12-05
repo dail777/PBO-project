@@ -13,14 +13,24 @@ class ActivityTypeController {
     const priority = Number(body.priority ?? 2);
     if (!name || name.length > 80) throw new HttpError(400, 'Nama tipe kegiatan wajib diisi (maksimal 80 karakter).');
     if (!/^#[0-9A-Fa-f]{6}$/.test(color)) throw new HttpError(400, 'Warna harus dalam format hex, misalnya #2563EB.');
-    if (![1, 2, 3].includes(priority)) throw new HttpError(400, 'Prioritas harus 1 (tinggi), 2 (sedang), atau 3 (rendah).');
+    if (!Number.isInteger(priority) || priority < 1 || priority > 20) {
+      throw new HttpError(400, 'Prioritas harus berupa bilangan bulat dari 1 sampai 20.');
+    }
     return { name, color, priority };
   }
 
   static async create(req, res) {
     const data = ActivityTypeController.validate(req.body || {});
-    const activityType = await ActivityType.create({ userId: req.user.id, ...data });
-    res.status(201).json({ success: true, message: 'Tipe kegiatan berhasil ditambahkan.', data: { activity_type: activityType } });
+    try {
+      const activityType = await ActivityType.create({ userId: req.user.id, ...data });
+      res.status(201).json({ success: true, message: 'Tipe kegiatan berhasil ditambahkan.', data: { activity_type: activityType } });
+    } catch (error) {
+      if (error.code === 'ACTIVITY_TYPE_LIMIT') throw new HttpError(409, error.message);
+      if (error.code === '23505' && error.constraint === 'uq_activity_types_user_priority') {
+        throw new HttpError(409, 'Prioritas tersebut sudah digunakan kategori lain.');
+      }
+      throw error;
+    }
   }
 
   static async update(req, res) {

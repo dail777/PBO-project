@@ -9,10 +9,26 @@ const app = express();
 const allowedOrigins = (process.env.FRONTEND_ORIGIN
   || 'http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:5510,http://localhost:5510')
   .split(',').map((origin) => origin.trim()).filter(Boolean);
+function isLocalDevelopmentOrigin(origin) {
+  if (process.env.NODE_ENV === 'production') return false;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return ['http:', 'https:'].includes(protocol)
+      && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
 app.use(helmet());
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return callback(null, true);
+    if (
+      !origin
+      || allowedOrigins.includes('*')
+      || allowedOrigins.includes(origin)
+      || isLocalDevelopmentOrigin(origin)
+    ) return callback(null, true);
     return callback(new Error('Origin tidak diizinkan oleh konfigurasi CORS.'));
   },
   credentials: false,

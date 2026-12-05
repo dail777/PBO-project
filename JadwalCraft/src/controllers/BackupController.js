@@ -20,6 +20,7 @@ class BackupController {
         id: item.id, activity_type_id: item.activity_type_id,
         activity_type_name: item.activity_type_name,
         title: item.title, description: item.description,
+        color: item.color,
         schedule_date: item.schedule_date,
         start_time: item.start_time, end_time: item.end_time,
         is_routine: item.is_routine, repeat_type: item.repeat_type,
@@ -56,18 +57,21 @@ class BackupController {
            ON CONFLICT (user_id, name) DO UPDATE SET color = EXCLUDED.color, priority = EXCLUDED.priority
            RETURNING id, name`, [req.user.id, name, color, priority]
         );
-        typeMap.set(name, result.rows[0].id);
+        typeMap.set(name, { id: result.rows[0].id, color });
       }
 
       let imported = 0;
       for (const schedule of backup.schedules) {
         const typeName = schedule.activity_type_name || '';
-        let typeId = typeMap.get(typeName);
+        const mappedType = typeMap.get(typeName);
+        let typeId = mappedType?.id;
+        let typeColor = mappedType?.color;
         if (!typeId && schedule.activity_type_id) {
           const lookup = await client.query(
-            'SELECT id FROM activity_types WHERE id = $1 AND user_id = $2', [schedule.activity_type_id, req.user.id]
+            'SELECT id, color FROM activity_types WHERE id = $1 AND user_id = $2', [schedule.activity_type_id, req.user.id]
           );
           typeId = lookup.rows[0]?.id;
+          typeColor = lookup.rows[0]?.color;
         }
         if (!typeId) continue;
         const start = String(schedule.start_time || '');
@@ -76,12 +80,13 @@ class BackupController {
         const isRoutine = Boolean(schedule.is_routine);
         const repeatType = isRoutine && ['daily', 'weekly', 'monthly'].includes(schedule.repeat_type) ? schedule.repeat_type : 'none';
         const repeatUntil = repeatType === 'none' ? null : (schedule.repeat_until || schedule.schedule_date);
+        const color = /^#[0-9A-Fa-f]{6}$/.test(schedule.color || '') ? schedule.color : typeColor;
         await client.query(
           `INSERT INTO schedules
-           (user_id, activity_type_id, title, description, schedule_date, start_time, end_time,
+           (user_id, activity_type_id, title, description, color, schedule_date, start_time, end_time,
             is_routine, repeat_type, repeat_days, repeat_until)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [req.user.id, typeId, String(schedule.title).slice(0, 150), schedule.description || null,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [req.user.id, typeId, String(schedule.title).slice(0, 150), schedule.description || null, color,
            schedule.schedule_date, start, end, repeatType !== 'none', repeatType,
            Array.isArray(schedule.repeat_days) ? schedule.repeat_days.map(Number).filter((d) => d >= 1 && d <= 7) : [], repeatUntil]
         );

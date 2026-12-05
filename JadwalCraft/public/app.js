@@ -1,9 +1,5 @@
 (() => {
-  const staticFrontendPorts = ['5500', '5510'];
-  const API_BASE = window.JADWAL_CRAFT_API_BASE
-    || (staticFrontendPorts.includes(window.location.port)
-      ? `${window.location.protocol}//${window.location.hostname}:3000/api`
-      : '/api');
+  let API_BASE = window.JADWAL_CRAFT_API_BASE || '/api';
   const TOKEN_KEY = 'jadwal_craft_token';
   const state = {
     user: null,
@@ -18,8 +14,11 @@
     searchResults: [],
     settings: { enabled: true, reminder_minutes: 15 },
     reminderTimer: null,
+    statusTimer: null,
     reminderCheckRunning: false,
     notifiedReminders: new Set(),
+    scheduleSort: 'category',
+    pushEnabled: false,
   };
   const app = document.querySelector('#app');
   const dialog = document.createElement('dialog');
@@ -83,6 +82,22 @@
   }
   function initials(name = '') { return name.trim().slice(0, 2).toUpperCase() || 'A'; }
   function escapeAttribute(value) { return escapeHtml(value); }
+  async function resolveApiBase() {
+    if (window.JADWAL_CRAFT_API_BASE) return window.JADWAL_CRAFT_API_BASE;
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+      || window.location.port === '3000') return '/api';
+    try {
+      const response = await fetch(`${window.location.origin}/api/health`);
+      const type = response.headers.get('content-type') || '';
+      if (response.ok && type.includes('application/json')) {
+        const result = await response.json();
+        if (result.success) return '/api';
+      }
+    } catch (error) {
+      console.debug('API tidak ditemukan pada origin frontend; mencoba backend lokal di port 3000.', error.message);
+    }
+    return `${window.location.protocol}//${window.location.hostname}:3000/api`;
+  }
   function durationLabel(minutes) {
     const hours = Math.floor(minutes / 60);
     const remainder = minutes % 60;
@@ -90,6 +105,25 @@
   }
   function sortedSchedules(items) {
     return [...items].sort((a, b) => `${a.occurrence_date} ${a.start_time}`.localeCompare(`${b.occurrence_date} ${b.start_time}`));
+  }
+  function scheduleStatus(item) {
+    const now = new Date();
+    const start = new Date(`${item.occurrence_date}T${String(item.start_time).slice(0, 8)}`);
+    const end = new Date(`${item.occurrence_date}T${String(item.end_time).slice(0, 8)}`);
+    if (now < start) return 'Belum mulai';
+    if (now <= end) return 'Berlangsung';
+    return 'Selesai';
+  }
+  function refreshScheduleStatuses() {
+    document.querySelectorAll('[data-schedule-status]').forEach((badge) => {
+      const status = scheduleStatus({
+        occurrence_date: badge.dataset.date,
+        start_time: badge.dataset.start,
+        end_time: badge.dataset.end,
+      });
+      badge.textContent = status;
+      badge.className = `status-badge status-${status.toLowerCase().replace(' ', '-')}`;
+    });
   }
   function schedulesOn(date) {
     return sortedSchedules(state.schedules.filter((item) => item.occurrence_date === date)
@@ -197,6 +231,8 @@
       await loadData();
       renderShell();
       startReminderPolling();
+      clearInterval(state.statusTimer);
+      state.statusTimer = setInterval(refreshScheduleStatuses, 30_000);
     } catch (error) {
       notify(error.message, true);
       renderShell();
@@ -206,14 +242,17 @@
     app.innerHTML = `
       <div class="app-shell">
         <header class="app-topbar">
-          <strong>Selamat Datang, ${escapeHtml(state.user.username)}</strong>
-          <span class="app-header-logo"><img class="brand-icon" src="/images/figma-icon.png" alt="Jadwal Craft"></span>
+          <div class="topbar-identity">
+            <img class="brand-icon" src="/images/figma-icon.png" alt="">
+            <div class="topbar-welcome"><span>Selamat datang</span><strong>${escapeHtml(state.user.username)}</strong></div>
+          </div>
+          <span class="topbar-brand">Jadwal Craft</span>
         </header>
         <main class="app-content" id="content"></main>
         <nav class="bottom-navigation" aria-label="Menu utama">
           <button data-view="calendar" class="${state.view === 'calendar' ? 'active' : ''}"><span class="nav-symbol">▦</span><span>Jadwalku</span></button>
           <button data-view="search" class="${state.view === 'search' ? 'active' : ''}"><span class="nav-symbol">⌕</span><span>Cari Jadwal</span></button>
-          <button class="nav-add" data-action="new-schedule" aria-label="Tambah jadwal"><span>＋</span></button>
+          <button class="nav-add" data-action="new-schedule" aria-label="Tambah kegiatan"><span>＋</span></button>
           <button data-view="recap" class="${state.view === 'recap' ? 'active' : ''}"><span class="nav-symbol">▤</span><span>Rekap Jadwal</span></button>
           <button data-view="settings" class="${state.view === 'settings' ? 'active' : ''}"><span class="nav-symbol">⚙</span><span>Pengaturan</span></button>
         </nav>
@@ -252,6 +291,7 @@
     const weekDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
     const monthName = new Intl.DateTimeFormat('id-ID', { month: 'long' }).format(state.month);
     const monthSchedules = state.schedules.filter((item) => item.occurrence_date.startsWith(`${state.month.getFullYear()}-${String(state.month.getMonth() + 1).padStart(2, '0')}`));
+    const daySchedules = schedulesOn(state.selectedDate);
     document.querySelector('#content').innerHTML = `
       <section class="calendar-card">
         <div class="calendar-controls">
@@ -267,18 +307,45 @@
               .filter((item) => !state.search || `${item.title} ${item.activity_type_name}`.toLowerCase().includes(state.search.toLowerCase()));
             return `<button type="button" class="calendar-day ${day.getMonth() !== state.month.getMonth() ? 'outside' : ''} ${key === state.selectedDate ? 'selected' : ''}" data-date="${key}" aria-label="${formatDate(key)}${items.length ? `, ${items.length} kegiatan` : ''}">
               <span class="day-number">${day.getDate()}</span>
-              <span class="event-dots">${items.slice(0, 3).map((item) => `<i style="background:${escapeAttribute(item.activity_type_color || '#ec3030')}"></i>`).join('')}</span>
+                  <span class="event-dots">${items.slice(0, 3).map((item) => `<i style="background:${escapeAttribute(item.activity_type_color || '#ec3030')}"></i>`).join('')}</span>
             </button>`;
           }).join('')}</div>
         <div class="calendar-legend"><span><i></i>${monthSchedules.length} jadwal bulan ini</span></div>
       </section>`;
+    document.querySelector('#content').insertAdjacentHTML('afterbegin', '<div class="calendar-layout">');
+    document.querySelector('#content').insertAdjacentHTML('beforeend', `
+      <section class="calendar-agenda">
+        <header class="agenda-heading">
+          <div><h2>Jadwal tanggal dipilih</h2><p>${formatDate(state.selectedDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${daySchedules.length} jadwal</p></div>
+          <div class="agenda-tools">
+            <label for="agenda-sort">Urutkan</label>
+            <select id="agenda-sort"><option value="category" ${state.scheduleSort === 'category' ? 'selected' : ''}>Kategori</option><option value="time" ${state.scheduleSort === 'time' ? 'selected' : ''}>Waktu mulai</option></select>
+            <button class="primary-btn" type="button" data-agenda-add>＋ Kegiatan</button>
+          </div>
+        </header>
+        ${daySchedules.length
+    ? `<div class="schedule-list">${renderAgendaSchedules(daySchedules)}</div>`
+    : '<p class="agenda-empty">Belum ada jadwal pada tanggal ini.</p>'}
+      </section></div>`);
     bindCalendar();
+    refreshScheduleStatuses();
+  }
+  function renderAgendaSchedules(items) {
+    if (state.scheduleSort === 'time') return sortedSchedules(items).map(scheduleCard).join('');
+    const orderedTypes = [...state.activityTypes].sort((a, b) => Number(a.priority) - Number(b.priority));
+    return orderedTypes.map((type) => {
+      const matching = sortedSchedules(items.filter((item) => item.activity_type_id === type.id));
+      if (!matching.length) return '';
+      return `<section class="agenda-category" style="--category-color:${escapeAttribute(type.color)}"><h3><span></span>${escapeHtml(type.name)} <small>Prioritas ${Number(type.priority)}</small></h3>${matching.map(scheduleCard).join('')}</section>`;
+    }).join('');
   }
   function scheduleCard(item) {
     const typeColor = item.activity_type_color || '#4a8298';
+    const originalDate = item.original_occurrence_date || item.occurrence_date;
     return `<article class="schedule-item">
       <span class="schedule-time">${String(item.start_time).slice(0, 5)}</span><span class="schedule-rule" style="background:${escapeAttribute(typeColor)}"></span>
-      <div class="schedule-copy"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.activity_type_name || 'Kegiatan')} · ${String(item.end_time).slice(0, 5)}${item.is_routine ? ' · Rutin' : ''}</span>
+      <div class="schedule-copy"><button type="button" class="schedule-title" data-show-schedule="${escapeAttribute(item.id)}" data-original-date="${escapeAttribute(originalDate)}">${escapeHtml(item.title)}</button><span>${escapeHtml(item.activity_type_name || 'Kegiatan')} · ${String(item.end_time).slice(0, 5)}${item.is_routine ? ' · Rutin' : ''}</span>
+        <span class="status-badge" data-schedule-status data-date="${escapeAttribute(item.occurrence_date)}" data-start="${escapeAttribute(item.start_time)}" data-end="${escapeAttribute(item.end_time)}">${scheduleStatus(item)}</span>
         <div class="schedule-actions"><button type="button" class="text-btn" data-edit="${escapeAttribute(item.id)}">Ubah</button><button type="button" class="text-btn" data-delete="${escapeAttribute(item.id)}">Hapus</button></div>
       </div>
     </article>`;
@@ -296,14 +363,30 @@
     return endHour * 60 + endMinute - (startHour * 60 + startMinute);
   }
   function bindCalendar() {
-    document.querySelectorAll('[data-date]').forEach((button) => button.addEventListener('click', () => {
+    document.querySelectorAll('.calendar-day[data-date]').forEach((button) => button.addEventListener('click', () => {
       state.selectedDate = button.dataset.date;
       const selected = new Date(`${state.selectedDate}T00:00:00`);
-      if (selected.getMonth() !== state.month.getMonth()) state.month = startOfMonth(selected);
-      const schedules = schedulesOn(state.selectedDate);
-      if (schedules.length) showDayDetails(state.selectedDate, schedules);
-      else renderCalendar();
+      if (selected.getMonth() !== state.month.getMonth() || selected.getFullYear() !== state.month.getFullYear()) {
+        state.month = startOfMonth(selected);
+      }
+      renderCalendar();
     }));
+    document.querySelector('[data-agenda-add]').addEventListener('click', () => openScheduleDialog());
+    document.querySelector('#agenda-sort').addEventListener('change', (event) => {
+      state.scheduleSort = event.target.value;
+      renderCalendar();
+    });
+    document.querySelectorAll('[data-show-schedule]').forEach((button) => button.addEventListener('click', () => {
+      const item = state.schedules.find((schedule) => schedule.id === button.dataset.showSchedule
+        && (schedule.original_occurrence_date || schedule.occurrence_date) === button.dataset.originalDate);
+      if (item) showScheduleDetails(item);
+    }));
+    document.querySelectorAll('.schedule-item [data-edit]').forEach((button) => {
+      button.addEventListener('click', () => editSchedule(button.dataset.edit));
+    });
+    document.querySelectorAll('.schedule-item [data-delete]').forEach((button) => {
+      button.addEventListener('click', () => deleteSchedule(button.dataset.delete));
+    });
     document.querySelector('[data-action="prev-month"]').addEventListener('click', () => moveMonth(-1));
     document.querySelector('[data-action="next-month"]').addEventListener('click', () => moveMonth(1));
     document.querySelector('#calendar-month').addEventListener('change', (event) => {
@@ -323,7 +406,7 @@
   function showDayDetails(date, schedules) {
     dialog.innerHTML = `<section class="day-details">
       <header><h2>${formatDate(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2><button class="dialog-close" data-close aria-label="Tutup">×</button></header>
-      <div class="details-list">${schedules.map((item) => `<article class="detail-event"><span class="detail-event-dot" style="background:${escapeAttribute(item.activity_type_color || '#da262d')}"></span><div><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.activity_type_name)} · ${String(item.start_time).slice(0, 5)}–${String(item.end_time).slice(0, 5)}</small></div><button class="text-btn" data-edit="${escapeAttribute(item.id)}">Ubah</button><button class="text-btn" data-delete="${escapeAttribute(item.id)}">Hapus</button></article>`).join('')}</div>
+      <div class="details-list">${schedules.map((item) => `<article class="detail-event"><span class="detail-event-dot" style="background:${escapeAttribute(item.color || item.activity_type_color || '#da262d')}"></span><div><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.activity_type_name)} · ${String(item.start_time).slice(0, 5)}–${String(item.end_time).slice(0, 5)}</small></div><button class="text-btn" data-edit="${escapeAttribute(item.id)}">Ubah</button><button class="text-btn" data-delete="${escapeAttribute(item.id)}">Hapus</button></article>`).join('')}</div>
       <button class="primary-btn" data-add-day>Tambah jadwal</button>
     </section>`;
     dialog.showModal();
@@ -338,9 +421,28 @@
       deleteSchedule(button.dataset.delete);
     }));
   }
+  function showScheduleDetails(item) {
+    const color = item.activity_type_color || '#4a8298';
+    dialog.innerHTML = `<section class="day-details schedule-details">
+      <header><h2>${escapeHtml(item.title)}</h2><button class="dialog-close" data-close aria-label="Tutup">×</button></header>
+      <div class="schedule-detail-category"><span class="category-dot" style="background:${escapeAttribute(color)}"></span>${escapeHtml(item.activity_type_name || 'Kegiatan')} · Prioritas ${Number(item.priority || 1)}</div>
+      <p class="schedule-detail-date">${formatDate(item.occurrence_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+      <p class="schedule-detail-time">${String(item.start_time).slice(0, 5)}–${String(item.end_time).slice(0, 5)}</p>
+      <p class="status-badge status-${scheduleStatus(item).toLowerCase().replace(' ', '-')}" data-schedule-status data-date="${escapeAttribute(item.occurrence_date)}" data-start="${escapeAttribute(item.start_time)}" data-end="${escapeAttribute(item.end_time)}">${scheduleStatus(item)}</p>
+      <h3>Catatan</h3><p class="schedule-detail-note">${escapeHtml(item.description || 'Tidak ada catatan.')}</p>
+      <div class="dialog-actions"><button class="secondary-btn" data-close type="button">Tutup</button><button class="primary-btn" data-edit-detail type="button">Ubah jadwal</button></div>
+    </section>`;
+    dialog.showModal();
+    dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => dialog.close()));
+    dialog.querySelector('[data-edit-detail]').addEventListener('click', () => {
+      dialog.close();
+      editSchedule(item.id);
+    });
+  }
   async function moveMonth(amount) {
     state.month = new Date(state.month.getFullYear(), state.month.getMonth() + amount, 1);
-    if (new Date(`${state.selectedDate}T00:00:00`).getMonth() !== state.month.getMonth()) {
+    const selected = new Date(`${state.selectedDate}T00:00:00`);
+    if (selected.getMonth() !== state.month.getMonth() || selected.getFullYear() !== state.month.getFullYear()) {
       state.selectedDate = dateString(state.month);
     }
     try { await loadData(); renderCalendar(); } catch (error) { notify(error.message, true); }
@@ -354,22 +456,20 @@
     const repeatType = schedule?.repeat_type && schedule.repeat_type !== 'none' ? schedule.repeat_type : 'weekly';
     const chosenDays = Array.isArray(schedule?.repeat_days) ? schedule.repeat_days.map(Number) : [];
     dialog.innerHTML = `<form class="dialog-content" id="schedule-form">
-      <div class="dialog-heading"><h2>${schedule ? 'Ubah jadwal' : 'Tambah jadwal'}</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+      <div class="dialog-heading"><h2>${schedule ? 'Ubah kegiatan' : 'Tambah kegiatan'}</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
       <div class="field"><label for="schedule-title">Nama kegiatan</label><input id="schedule-title" name="title" maxlength="150" value="${escapeAttribute(schedule?.title || '')}" required></div>
       <div class="field"><label for="schedule-type">Kategori</label><select id="schedule-type" name="activity_type_id" required>${state.activityTypes.map((type) => `<option value="${escapeAttribute(type.id)}" ${schedule?.activity_type_id === type.id ? 'selected' : ''}>${escapeHtml(type.name)}</option>`).join('')}</select></div>
       <div class="field"><label for="schedule-description">Catatan <span class="muted">(opsional)</span></label><textarea id="schedule-description" name="description" maxlength="2000">${escapeHtml(schedule?.description || '')}</textarea></div>
-      <div class="field-row">
-        <div class="field"><label for="schedule-date">Tanggal</label><input id="schedule-date" name="schedule_date" type="date" value="${escapeAttribute(schedule?.schedule_date || state.selectedDate)}" required></div>
-        <div class="field"><label for="repeat-until">Ulangi sampai</label><input id="repeat-until" name="repeat_until" type="date" value="${escapeAttribute(schedule?.repeat_until || '')}"></div>
-      </div>
+      <div class="field"><label for="schedule-date">Tanggal</label><input id="schedule-date" name="schedule_date" type="date" value="${escapeAttribute(schedule?.schedule_date || state.selectedDate)}" required></div>
       <div class="field-row">
         <div class="field"><label for="start-time">Mulai</label><input id="start-time" name="start_time" type="time" value="${escapeAttribute(String(schedule?.start_time || '09:00').slice(0, 5))}" required></div>
         <div class="field"><label for="end-time">Selesai</label><input id="end-time" name="end_time" type="time" value="${escapeAttribute(String(schedule?.end_time || '10:00').slice(0, 5))}" required></div>
       </div>
-      <div class="field"><label><input id="is-routine" name="is_routine" type="checkbox" ${recurring ? 'checked' : ''}> Jadwalkan berulang</label></div>
+      <div class="field"><label class="routine-toggle" for="is-routine"><input id="is-routine" name="is_routine" type="checkbox" ${recurring ? 'checked' : ''}><span>Jadwalkan berulang</span></label></div>
       <div class="routine-options ${recurring ? 'visible' : ''}">
         <div class="field"><label for="repeat-type">Pola pengulangan</label><select id="repeat-type" name="repeat_type"><option value="daily" ${repeatType === 'daily' ? 'selected' : ''}>Setiap hari</option><option value="weekly" ${repeatType === 'weekly' ? 'selected' : ''}>Setiap minggu</option><option value="monthly" ${repeatType === 'monthly' ? 'selected' : ''}>Setiap bulan</option></select></div>
         <div id="repeat-days" class="day-checks">${['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((day, index) => `<label><input name="repeat_days" type="checkbox" value="${index + 1}" ${chosenDays.includes(index + 1) ? 'checked' : ''}>${day}</label>`).join('')}</div>
+        <p class="muted routine-note">Pengulangan berakhir otomatis setelah 1 tahun.</p>
       </div>
       <p class="error-text" id="schedule-error" role="alert"></p>
       <div class="dialog-actions"><button class="secondary-btn" type="button" data-close>Batal</button><button class="primary-btn" type="submit">${schedule ? 'Simpan perubahan' : 'Simpan jadwal'}</button></div>
@@ -401,30 +501,47 @@
     data.is_routine = form.elements.is_routine.checked;
     if (data.is_routine) {
       data.repeat_days = [...form.querySelectorAll('[name="repeat_days"]:checked')].map((input) => Number(input.value));
-      if (!data.repeat_until) delete data.repeat_until;
     } else {
       data.repeat_type = 'none';
       data.repeat_days = [];
-      data.repeat_until = null;
     }
     const errorNode = form.querySelector('#schedule-error');
     const submit = form.querySelector('[type=submit]');
     submit.disabled = true;
+    const endpoint = schedule ? `/schedules/${encodeURIComponent(schedule.id)}` : '/schedules';
+    const method = schedule ? 'PUT' : 'POST';
+    let allowNextDay = false;
     try {
-      await request(schedule ? `/schedules/${encodeURIComponent(schedule.id)}` : '/schedules', {
-        method: schedule ? 'PUT' : 'POST',
-        body: JSON.stringify(data),
-      });
+      while (true) {
+        try {
+          await request(endpoint, {
+            method,
+            body: JSON.stringify({ ...data, allow_next_day: allowNextDay }),
+          });
+          break;
+        } catch (error) {
+          const move = error.details?.move;
+          if (!allowNextDay && error.details?.requires_confirmation && move) {
+            const confirmed = window.confirm(
+              `${move.title} perlu dipindahkan dari ${formatDate(move.from)} ke ${formatDate(move.to)} karena bentrok. Lanjutkan?`
+            );
+            if (confirmed) {
+              allowNextDay = true;
+              continue;
+            }
+          }
+          throw error;
+        }
+      }
       dialog.close();
       notify(schedule ? 'Jadwal berhasil diperbarui.' : 'Jadwal berhasil ditambahkan.');
+      state.selectedDate = data.schedule_date;
+      state.month = startOfMonth(new Date(`${data.schedule_date}T00:00:00`));
       await loadData();
       state.view = 'calendar';
       renderShell();
     } catch (error) {
-      const conflicts = error.details?.conflicts;
-      errorNode.textContent = conflicts?.length
-        ? `${error.message} Bentrok dengan: ${conflicts.map((item) => item.title).join(', ')}.`
-        : error.message;
+      errorNode.textContent = error.message;
       submit.disabled = false;
     }
   }
@@ -450,13 +567,13 @@
     document.querySelector('#content').innerHTML = `
       <section class="search-page">
         <form class="search-box" id="schedule-search-form">
-          <input id="schedule-search-input" type="search" value="${escapeAttribute(state.search)}" placeholder="Cari jadwal..." aria-label="Cari jadwal">
+          <input id="schedule-search-input" type="search" value="${escapeAttribute(state.search)}" placeholder="Cari nama kegiatan atau kategori..." aria-label="Cari nama kegiatan atau kategori">
           <button type="submit" aria-label="Cari">⌕</button>
         </form>
         <div class="search-results">
           ${groups.size ? [...groups.entries()].map(([date, items]) => `<section class="search-date-group">
             <h2>${formatDate(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2>
-            ${items.map((item) => `<button class="search-result-card" type="button" data-result-date="${escapeAttribute(date)}">
+            ${items.map((item) => `<button class="search-result-card" type="button" data-result-id="${escapeAttribute(item.id)}" data-result-original="${escapeAttribute(item.original_occurrence_date || item.occurrence_date)}" style="--schedule-color:${escapeAttribute(item.activity_type_color || '#4A8298')}">
               <span class="result-time">${String(item.start_time).slice(0, 5)} – ${String(item.end_time).slice(0, 5)}</span>
               <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.activity_type_name)}</small>
             </button>`).join('')}
@@ -468,9 +585,10 @@
       state.search = document.querySelector('#schedule-search-input').value.trim();
       try { await loadSearch(); renderSearch(); } catch (error) { notify(error.message, true); }
     });
-    document.querySelectorAll('[data-result-date]').forEach((button) => button.addEventListener('click', () => {
-      state.selectedDate = button.dataset.resultDate;
-      showDayDetails(state.selectedDate, schedulesOn(state.selectedDate));
+    document.querySelectorAll('[data-result-id]').forEach((button) => button.addEventListener('click', () => {
+      const item = state.searchResults.find((schedule) => schedule.id === button.dataset.resultId
+        && (schedule.original_occurrence_date || schedule.occurrence_date) === button.dataset.resultOriginal);
+      if (item) showScheduleDetails(item);
     }));
   }
   function renderCategories() {
@@ -481,7 +599,7 @@
     document.querySelector('#content').innerHTML = `
       <div class="page-heading"><div><h1>Kategori kegiatan</h1><p>Kelompokkan jadwal agar rencana harian lebih mudah dibaca.</p></div><div class="heading-actions"><button class="secondary-btn" data-view="settings">Kembali</button><button class="primary-btn" data-action="new-category">＋ Tambah kategori</button></div></div>
       <section class="panel view-panel"><div class="panel-heading"><h2>Semua kategori</h2><span class="muted">${state.activityTypes.length} kategori</span></div>
-        ${state.activityTypes.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Nama kategori</th><th>Prioritas</th><th>Jadwal bulan ini</th><th>Aksi</th></tr></thead><tbody>${counts.map(({ type, count }) => `<tr><td><span class="type-pill"><span class="category-dot" style="background:${escapeAttribute(type.color)}"></span>${escapeHtml(type.name)}</span></td><td>${['', 'Tinggi', 'Sedang', 'Rendah'][Number(type.priority)] || 'Sedang'}</td><td>${count}</td><td><div class="category-controls"><button class="text-btn" data-edit-category="${escapeAttribute(type.id)}">Ubah</button><button class="text-btn" data-delete-category="${escapeAttribute(type.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty-state">Belum ada kategori kegiatan.</div>'}
+        ${state.activityTypes.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Nama kategori</th><th>Prioritas</th><th>Jadwal bulan ini</th><th>Aksi</th></tr></thead><tbody>${counts.sort((a, b) => Number(a.type.priority) - Number(b.type.priority)).map(({ type, count }) => `<tr><td><span class="type-pill"><span class="category-dot" style="background:${escapeAttribute(type.color)}"></span>${escapeHtml(type.name)}</span></td><td>Prioritas ${Number(type.priority)}</td><td>${count}</td><td><div class="category-controls"><button class="text-btn" data-edit-category="${escapeAttribute(type.id)}">Ubah</button><button class="text-btn" data-delete-category="${escapeAttribute(type.id)}">Hapus</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty-state">Belum ada kategori kegiatan.</div>'}
       </section>`;
     document.querySelector('[data-action="new-category"]').addEventListener('click', () => openCategoryDialog());
     document.querySelector('[data-view="settings"]').addEventListener('click', () => changeView('settings'));
@@ -489,11 +607,21 @@
     document.querySelectorAll('[data-delete-category]').forEach((button) => button.addEventListener('click', () => deleteCategory(button.dataset.deleteCategory)));
   }
   function openCategoryDialog(category = null) {
+    if (!category && state.activityTypes.length >= 20) {
+      notify('Maksimal 20 kategori. Hapus kategori untuk menambahkan yang baru.', true);
+      return;
+    }
+    const occupied = new Set(state.activityTypes
+      .filter((item) => item.id !== category?.id)
+      .map((item) => Number(item.priority)));
+    const defaultPriority = category?.priority || Array.from({ length: 20 }, (_, index) => index + 1)
+      .find((priority) => !occupied.has(priority)) || 1;
     dialog.innerHTML = `<form class="dialog-content" id="category-form">
       <div class="dialog-heading"><h2>${category ? 'Ubah kategori' : 'Tambah kategori'}</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
       <div class="field"><label for="category-name">Nama kategori</label><input id="category-name" name="name" maxlength="80" value="${escapeAttribute(category?.name || '')}" required></div>
       <div class="field-row"><div class="field"><label for="category-color">Warna</label><input id="category-color" name="color" type="color" value="${escapeAttribute(category?.color || '#4A8298')}" required></div>
-        <div class="field"><label for="category-priority">Prioritas</label><select id="category-priority" name="priority"><option value="1" ${Number(category?.priority) === 1 ? 'selected' : ''}>Tinggi</option><option value="2" ${!category || Number(category.priority) === 2 ? 'selected' : ''}>Sedang</option><option value="3" ${Number(category?.priority) === 3 ? 'selected' : ''}>Rendah</option></select></div></div>
+        <div class="field"><label for="category-priority">Prioritas (1 paling tinggi)</label><select id="category-priority" name="priority">${Array.from({ length: 20 }, (_, index) => index + 1).map((priority) => `<option value="${priority}" ${priority === Number(defaultPriority) ? 'selected' : ''} ${!category && occupied.has(priority) ? 'disabled' : ''}>${priority}${occupied.has(priority) && category ? ' · tukar prioritas' : ''}</option>`).join('')}</select></div></div>
+      ${!category && state.activityTypes.length >= 20 ? '<p class="error-text">Maksimal 20 kategori. Hapus kategori untuk menambahkan yang baru.</p>' : ''}
       <p class="error-text" id="category-error" role="alert"></p>
       <div class="dialog-actions"><button class="secondary-btn" type="button" data-close>Batal</button><button class="primary-btn" type="submit">Simpan kategori</button></div>
     </form>`;
@@ -578,6 +706,14 @@
     } catch (error) { notify(error.message, true); }
   }
   function renderSettings() {
+    const notificationPermission = 'Notification' in window ? Notification.permission : 'unsupported';
+    const pushStatus = state.pushEnabled
+      ? 'Notifikasi push aktif untuk perangkat ini.'
+      : notificationPermission === 'denied'
+        ? 'Notifikasi diblokir oleh browser. Izinkan untuk situs ini melalui ikon pengaturan/gembok di address bar, lalu muat ulang halaman.'
+        : notificationPermission === 'granted'
+          ? 'Izin aktif; notifikasi browser tampil saat aplikasi berjalan. Push saat browser tertutup perlu VAPID.'
+          : 'Izin notifikasi diminta setelah tombol aktivasi ditekan.';
     document.querySelector('#content').innerHTML = `
       <section class="settings-page">
         <div class="settings-card-figma">
@@ -586,12 +722,16 @@
           <label class="recap-label" for="reminder-minutes">Ingatkan (menit sebelum jadwal)</label>
           <input id="reminder-minutes" type="number" min="0" max="10080" value="${Number(state.settings.reminder_minutes)}">
           <button class="recap-button" id="save-settings">Simpan Pengaturan</button>
+          <button class="recap-button settings-secondary" id="enable-push">${state.pushEnabled ? 'Perbarui Notifikasi Perangkat' : 'Aktifkan Notifikasi Perangkat'}</button>
+          <p class="push-status">${pushStatus}</p>
+          <details class="install-guidance"><summary>Pasang di layar utama</summary><p><strong>Android:</strong> buka menu browser (⋮), lalu pilih “Install app” atau “Tambahkan ke layar utama”.</p><p><strong>iPhone:</strong> buka situs ini di Safari, tekan tombol Bagikan, lalu pilih “Add to Home Screen”. Notifikasi iPhone memerlukan iOS 16.4+, aplikasi sudah ditambahkan ke layar utama, dan situs menggunakan HTTPS.</p></details>
           <button class="recap-button settings-secondary" id="manage-categories">Kategori Kegiatan</button>
           <p class="account-name">${escapeHtml(state.user.username)} · ${escapeHtml(state.user.email)}</p>
           <button class="logout-link" id="logout-settings">Keluar</button>
         </div>
       </section>`;
     document.querySelector('#save-settings').addEventListener('click', saveSettings);
+    document.querySelector('#enable-push').addEventListener('click', enablePushNotifications);
     document.querySelector('#logout-settings').addEventListener('click', logout);
     document.querySelector('#manage-categories').addEventListener('click', () => changeView('categories'));
   }
@@ -599,10 +739,6 @@
     const enabled = document.querySelector('#reminder-enabled').checked;
     const reminderMinutes = Number(document.querySelector('#reminder-minutes').value);
     try {
-      if (enabled && 'Notification' in window && Notification.permission === 'default') {
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') notify('Izin notifikasi browser belum diberikan. Pengaturan disimpan, tetapi notifikasi mungkin tidak muncul.', true);
-      }
       const result = await request('/notifications/settings', {
         method: 'PUT',
         body: JSON.stringify({ enabled, reminder_minutes: reminderMinutes }),
@@ -617,15 +753,20 @@
     try {
       const result = await request('/notifications/settings');
       state.settings = result.data.settings;
+      state.pushEnabled = false;
+      if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration();
+        state.pushEnabled = Boolean(registration && await registration.pushManager.getSubscription());
+      }
       await checkReminders();
       state.reminderTimer = setInterval(checkReminders, 30_000);
     } catch (error) { notify(error.message, true); }
   }
   async function checkReminders() {
-    if (!state.user || !state.settings.enabled || state.reminderCheckRunning) return;
+    if (!state.user || !state.settings.enabled || state.pushEnabled || state.reminderCheckRunning) return;
     state.reminderCheckRunning = true;
     try {
-      const result = await request('/notifications/upcoming?days=30');
+      const result = await request(`/notifications/upcoming?days=30&from=${dateString(new Date())}`);
       const data = result.data;
       if (!data.enabled) return;
       state.settings = { enabled: data.enabled, reminder_minutes: data.reminder_minutes };
@@ -660,6 +801,75 @@
     } catch (error) { notify(`Gagal memeriksa pengingat: ${error.message}`, true); }
     finally { state.reminderCheckRunning = false; }
   }
+  function decodeApplicationServerKey(value) {
+    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+  }
+  async function enablePushNotifications() {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      notify('Browser ini tidak mendukung notifikasi push. Coba Chrome, Firefox, atau Safari versi terbaru.', true);
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      notify('Izin notifikasi diblokir. Klik ikon gembok/pengaturan situs di address bar, ubah Notifikasi menjadi Izinkan, lalu muat ulang halaman.', true);
+      return;
+    }
+    try {
+      const permission = Notification.permission === 'default'
+        ? await Notification.requestPermission()
+        : Notification.permission;
+      if (permission !== 'granted') {
+        notify('Izin notifikasi belum diberikan. Izinkan notifikasi dari pengaturan situs browser.', true);
+        return;
+      }
+      const config = await request('/notifications/push-config');
+      if (!config.data.available) {
+        const settings = await request('/notifications/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            enabled: true,
+            reminder_minutes: Number(document.querySelector('#reminder-minutes').value),
+          }),
+        });
+        state.settings = settings.data.settings;
+        state.pushEnabled = false;
+        startReminderPolling();
+        renderSettings();
+        notify('Izin aktif untuk notifikasi saat aplikasi berjalan. Untuk push saat tertutup, atur VAPID keys di .env.', true);
+        return;
+      }
+      const registration = await navigator.serviceWorker.register('/service-worker.js');
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeApplicationServerKey(config.data.public_key),
+        });
+      }
+      await request('/notifications/push-subscriptions', {
+        method: 'POST',
+        body: JSON.stringify({
+          subscription: subscription.toJSON(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        }),
+      });
+      const settings = await request('/notifications/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: true,
+          reminder_minutes: Number(document.querySelector('#reminder-minutes').value),
+        }),
+      });
+      state.settings = settings.data.settings;
+      state.pushEnabled = true;
+      startReminderPolling();
+      renderSettings();
+      notify('Notifikasi perangkat berhasil diaktifkan.');
+    } catch (error) {
+      notify(`Gagal mengaktifkan notifikasi: ${error.message}`, true);
+    }
+  }
   async function logout() {
     try { await request('/auth/logout', { method: 'POST' }); }
     catch (error) { if (error.status !== 401) notify(error.message, true); }
@@ -668,9 +878,15 @@
     state.schedules = [];
     state.activityTypes = [];
     clearInterval(state.reminderTimer);
+    clearInterval(state.statusTimer);
     renderLanding();
   }
   async function initialize() {
+    API_BASE = await resolveApiBase();
+    if ('serviceWorker' in navigator) {
+      try { await navigator.serviceWorker.register('/service-worker.js'); }
+      catch (error) { console.error('Gagal mendaftarkan service worker:', error.message); }
+    }
     const token = getToken();
     if (!token) { renderLanding(); return; }
     try {

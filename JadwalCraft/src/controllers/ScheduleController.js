@@ -3,7 +3,7 @@ const ScheduleService = require('../services/ScheduleService');
 const ConflictService = require('../services/ConflictService');
 const ActivityType = require('../models/ActivityType');
 const HttpError = require('../utils/httpError');
-const { addDays, isValidDateString } = require('../utils/date');
+const { addDays } = require('../utils/date');
 
 function currentMonthRange() {
   const now = new Date();
@@ -52,8 +52,22 @@ class ScheduleController {
     const data = ScheduleService.normalizeInput(req.body || {}, req.user.id);
     const type = await ActivityType.findById(data.activity_type_id, req.user.id);
     if (!type) throw new HttpError(404, 'Tipe kegiatan tidak ditemukan.');
-    const conflicts = await ConflictService.findConflicts(req.user.id, data, req.body.exclude_id || null);
-    res.json({ success: true, data: { has_conflict: conflicts.length > 0, conflicts } });
+    data.priority = Number(type.priority);
+    data.color = type.color;
+    data.id = req.body.exclude_id || null;
+    const schedules = await Schedule.listAllForUser(req.user.id);
+    const planningEnd = addDays(data.repeat_type === 'none' ? data.schedule_date : data.repeat_until, 14);
+    const overrides = await Schedule.listOverridesForUser({
+      userId: req.user.id, from: data.schedule_date, to: planningEnd,
+    });
+    const plan = ConflictService.plan(data, schedules, overrides, req.body.allow_next_day === true);
+    res.json({
+      success: true,
+      data: {
+        has_conflict: Boolean(plan.shifts?.length || plan.requires_confirmation),
+        plan,
+      },
+    });
   }
 }
 

@@ -35,11 +35,11 @@ class User {
       );
       const defaults = [
         ['Kuliah', '#2563EB', 1],
-        ['Kerja', '#16A34A', 1],
-        ['Olahraga', '#F97316', 2],
-        ['Organisasi', '#9333EA', 2],
-        ['Lomba', '#DC2626', 1],
-        ['Pribadi', '#0D9488', 3],
+        ['Kerja', '#16A34A', 2],
+        ['Olahraga', '#F97316', 3],
+        ['Organisasi', '#9333EA', 4],
+        ['Lomba', '#DC2626', 5],
+        ['Pribadi', '#0D9488', 6],
       ];
       for (const [name, color, priority] of defaults) {
         await client.query(

@@ -6,12 +6,13 @@ Backend REST API untuk project ARAHIN/Jadwal Craft. Backend dibuat menggunakan *
 
 - Registrasi, login, logout, dan endpoint profil pengguna.
 - Role `user` dan `admin`.
-- CRUD tipe kegiatan: nama, warna, dan prioritas (1 tinggi, 2 sedang, 3 rendah).
-- CRUD jadwal, pencarian, filter tipe kegiatan, kalender berdasarkan rentang tanggal.
-- Deteksi bentrok waktu sebelum jadwal disimpan atau diperbarui.
+- CRUD kategori kegiatan dengan warna dan prioritas unik 1–20.
+- CRUD jadwal, pencarian, filter kategori, agenda kalender, status, dan detail kegiatan.
+- Penyesuaian bentrok otomatis berdasarkan prioritas; jadwal yang dipindah mendapat jeda 60 menit.
 - Rutinitas harian, mingguan, atau bulanan.
 - Rekap jumlah kegiatan, total durasi, dan rangkuman per tipe kegiatan.
-- Pengaturan notifikasi, daftar jadwal mendatang, dan log notifikasi.
+- Pengingat Browser Notification dan Web Push dengan service worker.
+- Aplikasi PWA yang dapat ditambahkan ke Home Screen Android/iPhone.
 - Backup/ekspor JSON dan impor JSON.
 - Ganti username/password, reset data jadwal, dan hapus akun.
 - Unduh rekap jadwal ke CSV, Excel (.xlsx), PDF, atau Word (.docx).
@@ -73,7 +74,7 @@ JWT_EXPIRES_IN=7d
 BCRYPT_ROUNDS=12
 ```
 
-`JWT_SECRET` harus diganti dengan string acak milikmu dan minimal 32 karakter. Jangan membagikan file `.env` atau mengunggahnya ke GitHub. `FRONTEND_ORIGIN` di atas mengizinkan Live Server pada port 5500 dan preview pada port 5510.
+`JWT_SECRET` harus diganti dengan string acak milikmu dan minimal 32 karakter. Jangan membagikan file `.env` atau mengunggahnya ke GitHub. Saat `NODE_ENV=development`, frontend lokal pada `localhost` atau `127.0.0.1` di port mana pun diizinkan. Untuk production, daftarkan origin frontend yang tepat di `FRONTEND_ORIGIN`.
 
 ## 3. Membuat tabel database
 
@@ -237,14 +238,14 @@ Contoh body:
 }
 ```
 
-Prioritas: `1` = tinggi, `2` = sedang, `3` = rendah. Saat user mendaftar, beberapa tipe awal (Kuliah, Kerja, Olahraga, Organisasi, Lomba, Pribadi) otomatis dibuat.
+Prioritas berupa bilangan bulat `1` sampai `20`; angka lebih kecil berarti lebih penting. Setiap kategori milik pengguna harus memakai prioritas berbeda. Saat prioritas kategori diubah ke nomor yang sudah terpakai, kedua kategori bertukar prioritas. Maksimal ada 20 kategori per pengguna.
 
 ### Jadwal
 
 | Method | Endpoint | Keterangan |
 |---|---|---|
 | GET | `/schedules?from=2026-11-01&to=2026-11-30` | Jadwal dalam rentang tanggal |
-| GET | `/schedules/search?from=...&to=...&q=kuliah` | Cari/filter jadwal |
+| GET | `/schedules/search?from=...&to=...&q=kuliah` | Cari judul, catatan, atau nama kategori |
 | GET | `/schedules/:id` | Detail satu jadwal |
 | POST | `/schedules` | Tambah jadwal |
 | PUT | `/schedules/:id` | Ubah seluruh data jadwal |
@@ -282,11 +283,11 @@ Contoh jadwal rutin:
 }
 ```
 
-`repeat_days` menggunakan angka ISO: 1 Senin, 2 Selasa, ..., 7 Minggu. Jika `is_routine` bernilai `true` tetapi `repeat_type` tidak dikirim, backend menggunakan default `weekly` pada hari yang sama dengan tanggal awal. Jika `repeat_until` tidak dikirim, default-nya satu tahun setelah tanggal awal. Batas rentang rutinitas adalah dua tahun.
+`repeat_days` menggunakan angka ISO: 1 Senin, 2 Selasa, ..., 7 Minggu. Jika `is_routine` bernilai `true` tetapi `repeat_type` tidak dikirim, backend menggunakan default `weekly` pada hari yang sama dengan tanggal awal. Jika `repeat_until` tidak dikirim, default-nya satu tahun setelah tanggal awal. Form frontend tidak meminta tanggal akhir; rutinitas berakhir otomatis setelah satu tahun. Batas rentang rutinitas API adalah dua tahun.
 
-Pada response daftar jadwal, jadwal rutin dikembangkan menjadi kemunculan per tanggal dan memiliki `occurrence_date` serta `occurrence_id`. `id` tetap menunjuk jadwal induk. Update/delete pada versi ini berlaku untuk seluruh seri rutinitas, bukan hanya satu kemunculan.
+Pada response daftar jadwal, jadwal rutin dikembangkan menjadi kemunculan per tanggal dan memiliki `occurrence_date` serta `occurrence_id`. `id` tetap menunjuk jadwal induk. Jika konflik terjadi, jadwal dengan prioritas lebih rendah digeser setelah jadwal yang lebih penting selesai ditambah jeda 60 menit. Hanya kejadian rutinitas yang bentrok yang digeser. Jika jadwal tidak muat pada hari yang sama, frontend meminta konfirmasi sebelum memindahkannya ke hari berikutnya. Perubahan satu kejadian rutinitas disimpan terpisah dari jadwal induk.
 
-Jika jadwal bertabrakan, API mengembalikan HTTP `409` dengan `details.conflicts` berisi jadwal yang bentrok. Backend tidak menghapus atau membatalkan jadwal lain secara otomatis.
+API dapat mengembalikan HTTP `409` dengan `details.requires_confirmation` dan `details.move` jika pemindahan ke hari berikutnya perlu dikonfirmasi.
 
 ### Rekap
 
@@ -303,6 +304,9 @@ Response mencakup jumlah kegiatan, total durasi, ringkasan prioritas, jumlah/dur
 |---|---|---|
 | GET | `/notifications/settings` | Melihat pengaturan |
 | PUT | `/notifications/settings` | Mengubah pengaturan |
+| GET | `/notifications/push-config` | Memeriksa konfigurasi Web Push |
+| POST | `/notifications/push-subscriptions` | Mendaftarkan perangkat |
+| DELETE | `/notifications/push-subscriptions` | Menghapus pendaftaran perangkat |
 | GET | `/notifications/upcoming?days=7` | Jadwal mendatang |
 | GET | `/notifications/logs` | Riwayat notifikasi |
 | POST | `/notifications/logs` | Mencatat hasil notifikasi di frontend |
@@ -316,7 +320,23 @@ Contoh pengaturan:
 }
 ```
 
-**Catatan:** backend menyediakan data jadwal mendatang dan pengaturan pengingat. Notifikasi browser perlu ditampilkan oleh frontend menggunakan Browser Notification API. Untuk notifikasi push saat browser tertutup, project masih perlu integrasi Web Push, service worker, dan penyimpanan subscription.
+Untuk menjalankan pengingat ketika browser tertutup, buat pasangan VAPID key. Jalankan perintah berikut di terminal pada folder `JadwalCraft` (perintah ini hanya perlu dilakukan sekali):
+
+```powershell
+npx web-push generate-vapid-keys
+```
+
+Perintah tersebut menampilkan **Public Key** dan **Private Key**. Buka file `.env` (bukan `.env.example`) dan salin nilainya, tanpa tanda kutip:
+
+```env
+VAPID_PUBLIC_KEY=isi_dengan_Public_Key_dari_output
+VAPID_PRIVATE_KEY=isi_dengan_Private_Key_dari_output
+VAPID_SUBJECT=mailto:alamat-email-kontak-kamu@example.com
+```
+
+`VAPID_SUBJECT` adalah alamat kontak aplikasi. Simpan private key hanya di `.env`; jangan kirimkan ke orang lain atau unggah ke GitHub. File `.env` sudah dikecualikan dari Git. Pertahankan pasangan key yang sama setelah perangkat berlangganan; menggantinya akan membuat subscription lama tidak cocok. Setelah mengisi `.env`, mulai ulang backend (`Ctrl+C`, lalu `npm run dev`). Pengguna kemudian perlu membuka Pengaturan, mengaktifkan notifikasi, dan mengizinkan notifikasi dari browser. Pengiriman Web Push diperiksa oleh server setiap 30 detik.
+
+PWA dan service worker memerlukan secure context. `http://localhost` didukung untuk development; deployment harus memakai HTTPS. Di Android, gunakan menu browser untuk memasang aplikasi ke Home Screen. Di iPhone, buka situs di Safari lalu pilih Bagikan → Add to Home Screen; Web Push iPhone membutuhkan iOS 16.4 atau lebih baru dan aplikasi sudah terpasang.
 
 ### Backup dan impor
 
@@ -339,13 +359,15 @@ npm run db:init
 npm run dev
 ```
 
-Buat database `arahin_db` dan sesuaikan kredensial PostgreSQL serta `JWT_SECRET` di `.env` sebelum menjalankan `npm run db:init`. Inisialisasi database cukup dilakukan sekali (atau setelah schema berubah). `npm run dev` menjalankan backend dan menyajikan frontend pada origin yang sama. Buka `http://localhost:3000` untuk mendaftar atau masuk; cek `http://localhost:3000/api/health` untuk memastikan API aktif.
+Buat database `arahin_db` dan sesuaikan kredensial PostgreSQL serta `JWT_SECRET` di `.env` sebelum menjalankan `npm run db:init`. Inisialisasi database cukup dilakukan sekali (atau setelah schema berubah); skrip ini juga menambahkan kolom warna jadwal pada database yang sudah ada tanpa menghapus datanya. `npm run dev` menjalankan backend dan menyajikan frontend pada origin yang sama. Buka `http://localhost:3000` untuk mendaftar atau masuk; cek `http://localhost:3000/api/health` untuk memastikan API aktif.
 
-Jika frontend dijalankan terpisah dengan VS Code Live Server pada port 5500 atau 5510, aplikasi otomatis mengirim request ke `http://<host>:3000/api`. Pastikan backend tetap berjalan dan `FRONTEND_ORIGIN` di `.env` memuat origin persis yang dipakai frontend. Setelah mengubah `.env`, hentikan lalu jalankan ulang `npm run dev`. Untuk port lain atau backend di host berbeda, atur `window.JADWAL_CRAFT_API_BASE` sebelum `/app.js` dimuat.
+Jika frontend dijalankan terpisah dengan VS Code Live Server pada `localhost` atau `127.0.0.1`, aplikasi otomatis mengirim request ke `http://<host>:3000/api`, termasuk jika Live Server memakai port selain 5500. Backend harus tetap berjalan. Pada production atau jika memakai host frontend lain, daftarkan origin persis di `FRONTEND_ORIGIN`. Setelah mengubah `.env`, hentikan lalu jalankan ulang `npm run dev`. Untuk backend di port atau host berbeda, atur `window.JADWAL_CRAFT_API_BASE` sebelum `/app.js` dimuat.
 
-Frontend memanggil API untuk autentikasi, kalender, jadwal dan kategori, rekap, ekspor, serta pengaturan pengingat. Jadwal berulang yang diubah atau dihapus akan mengubah seluruh seri, sesuai perilaku API.
+Frontend memanggil API untuk autentikasi, kalender, jadwal dan kategori, rekap, ekspor, serta pengaturan pengingat. Mengubah jadwal dari formulir tetap mengubah data induk rutinitas, sementara penyesuaian konflik dapat memindahkan kejadian tunggal.
 
-Jika frontend dijalankan pada origin terpisah, atur `FRONTEND_ORIGIN` di `.env` ke origin frontend tersebut dan ubah `window.JADWAL_CRAFT_API_BASE` sebelum script `/app.js` dimuat bila API tidak berada di `/api`.
+Kalender menampilkan agenda di samping kalender bulanan. Agenda dapat diurutkan berdasarkan prioritas kategori atau waktu mulai; warna kategori dipakai sebagai penanda jadwal.
+
+Jika frontend dijalankan pada origin terpisah di production, atur `FRONTEND_ORIGIN` di `.env` ke origin frontend tersebut. Ubah `window.JADWAL_CRAFT_API_BASE` sebelum script `/app.js` dimuat bila API tidak berada di `http://<host>:3000/api` (frontend lokal) atau `/api` (origin yang sama).
 
 ### Contoh helper API untuk frontend lain
 
@@ -404,8 +426,8 @@ async function addSchedule() {
     console.log(result.data.schedule);
   } catch (error) {
     if (error.status === 409) {
-      console.log('Jadwal bentrok:', error.details?.conflicts);
-      alert('Jadwal bertabrakan dengan kegiatan lain.');
+      console.log('Konfirmasi pemindahan jadwal:', error.details?.move);
+      alert(error.message);
       return;
     }
     alert(error.message);
@@ -425,11 +447,12 @@ Sesuaikan `API_BASE_URL` dalam `examples/api-client.js` jika backend nantinya di
 - Gunakan HTTPS saat deployment.
 - Untuk deployment, gunakan secret dan password database yang kuat serta aktifkan SSL PostgreSQL bila penyedia database mewajibkannya.
 
-## 10. Catatan cakupan versi awal
+## 10. Catatan cakupan
 
 - Role admin dibuat melalui perubahan role pada database. Pendaftaran publik tidak dapat memilih role admin.
-- Notifikasi belum mengirim push ke perangkat secara mandiri; frontend perlu menampilkan Browser Notification. Web Push dapat ditambahkan sebagai pengembangan berikutnya.
-- Rutinitas diimplementasikan sebagai jadwal induk dengan kemunculan virtual pada rentang tanggal. Mengedit/menghapus berarti mengubah/menghapus seluruh seri.
+- Web Push hanya dikirim jika VAPID keys tersedia, perangkat sudah berlangganan, dan server sedang berjalan.
+- Push pada iPhone memerlukan iOS 16.4+, aplikasi Home Screen, izin notifikasi, dan HTTPS.
+- Rutinitas diimplementasikan sebagai jadwal induk dengan kemunculan virtual; override untuk jadwal bentrok hanya berlaku pada kejadian yang dipindahkan.
 - Rangkuman dihitung langsung dari data jadwal dan tidak disimpan sebagai tabel tersendiri.
 
 Frontend bawaan memakai API backend secara langsung; helper `examples/api-client.js` tetap tersedia untuk implementasi frontend alternatif.

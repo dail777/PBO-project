@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "db:init": "node scripts/init-db.js"
+    "db:init": "node scripts/init-db.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
@@ -21,6 +22,7 @@
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.16.3",
+    "web-push": "^3.6.7",
     "docx": "^9.5.1",
     "exceljs": "^4.4.0",
     "pdfkit": "^0.17.2"
