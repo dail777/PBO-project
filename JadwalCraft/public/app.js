@@ -776,16 +776,21 @@
         const startsAt = new Date(`${schedule.occurrence_date}T${String(schedule.start_time).slice(0, 5)}:00`);
         const minutesUntil = (startsAt.getTime() - Date.now()) / 60_000;
         if (minutesUntil < -1 || minutesUntil > Number(data.reminder_minutes)) continue;
-        state.notifiedReminders.add(key);
         let status = 'failed';
         let message = 'Notifikasi browser tidak tersedia atau izinnya belum diberikan.';
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(schedule.title, {
+        if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+          const registration = await navigator.serviceWorker.ready;
+          await registration.showNotification(schedule.title, {
             body: `${schedule.activity_type_name} · ${String(schedule.start_time).slice(0, 5)} mulai`,
+            icon: '/images/pwa-192.png',
+            badge: '/images/pwa-192.png',
+            tag: key,
+            data: { url: '/' },
           });
           status = 'shown';
           message = 'Pengingat kegiatan ditampilkan.';
         }
+        state.notifiedReminders.add(key);
         try {
           await request('/notifications/logs', {
             method: 'POST',
@@ -806,6 +811,13 @@
     const decoded = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
     return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
   }
+  function hasApplicationServerKey(subscription, expectedKey) {
+    const currentKey = subscription.options?.applicationServerKey;
+    if (!currentKey) return true;
+    const currentBytes = new Uint8Array(currentKey);
+    return currentBytes.length === expectedKey.length
+      && currentBytes.every((value, index) => value === expectedKey[index]);
+  }
   async function enablePushNotifications() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       notify('Browser ini tidak mendukung notifikasi push. Coba Chrome, Firefox, atau Safari versi terbaru.', true);
@@ -823,6 +835,7 @@
         notify('Izin notifikasi belum diberikan. Izinkan notifikasi dari pengaturan situs browser.', true);
         return;
       }
+      state.notifiedReminders.clear();
       const config = await request('/notifications/push-config');
       if (!config.data.available) {
         const settings = await request('/notifications/settings', {
@@ -840,11 +853,16 @@
         return;
       }
       const registration = await navigator.serviceWorker.register('/service-worker.js');
+      const applicationServerKey = decodeApplicationServerKey(config.data.public_key);
       let subscription = await registration.pushManager.getSubscription();
+      if (subscription && !hasApplicationServerKey(subscription, applicationServerKey)) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: decodeApplicationServerKey(config.data.public_key),
+          applicationServerKey,
         });
       }
       await request('/notifications/push-subscriptions', {

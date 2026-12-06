@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const path = require('path');
+const { timingSafeEqual } = require('crypto');
+const PushNotificationService = require('./services/PushNotificationService');
 const { notFound, errorHandler } = require('./middlewares/errorHandler');
 
 const app = express();
@@ -39,6 +41,24 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/api/health', (req, res) => {
   res.json({ success: true, message: 'ARAHIN API aktif.', timestamp: new Date().toISOString() });
+});
+app.post('/api/internal/dispatch-reminders', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || secret.length < 32) {
+    return res.status(503).json({ success: false, message: 'Scheduler belum dikonfigurasi.' });
+  }
+
+  const provided = Buffer.from(req.get('authorization') || '');
+  const expected = Buffer.from(`Bearer ${secret}`);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    return res.status(401).json({ success: false, message: 'Tidak diizinkan.' });
+  }
+  if (!PushNotificationService.getConfig().available) {
+    return res.status(503).json({ success: false, message: 'Web Push belum dikonfigurasi.' });
+  }
+
+  await PushNotificationService.dispatchDueReminders();
+  return res.json({ success: true, message: 'Pemeriksaan pengingat selesai.' });
 });
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));

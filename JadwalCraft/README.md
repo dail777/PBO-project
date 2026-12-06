@@ -141,6 +141,7 @@ frontend statis.
    VAPID_PUBLIC_KEY=public-key
    VAPID_PRIVATE_KEY=private-key
    VAPID_SUBJECT=mailto:email-kontak@example.com
+   CRON_SECRET=secret-acak-minimal-32-karakter
    ```
 
    Gunakan host, port, dan username persis seperti yang diberikan Supabase
@@ -150,8 +151,46 @@ frontend statis.
    `https://nama-project.vercel.app/api/health`.
 
 Vercel tidak menjaga proses Node tetap hidup. Karena itu timer Web Push yang
-dijalankan `src/server.js` tidak berjalan di Vercel; pengiriman pengingat saat
-aplikasi tertutup perlu dijalankan melalui scheduler terpisah.
+dijalankan `src/server.js` tidak berjalan di Vercel. Untuk mengirim pengingat
+saat aplikasi tertutup:
+
+1. Pastikan VAPID key valid sudah diisi di Environment Variables Vercel, lalu
+   redeploy.
+2. Buat nilai acak minimal 32 karakter untuk `CRON_SECRET`, isi di Vercel, dan
+   redeploy lagi. Simpan nilai yang sama di Supabase Vault sebagai secret
+   `jadwalcraft_cron_secret`. Simpan URL
+   `https://nama-project.vercel.app/api/internal/dispatch-reminders` di Vault
+   dengan nama `jadwalcraft_push_url`.
+3. Aktifkan extension `pg_cron` dan `pg_net` di Supabase **Database →
+   Extensions**, lalu jalankan SQL berikut di SQL Editor:
+
+   ```sql
+   select cron.schedule(
+     'jadwal-craft-push-reminders',
+     '* * * * *',
+     $$
+       select net.http_post(
+         url := (
+           select decrypted_secret
+           from vault.decrypted_secrets
+           where name = 'jadwalcraft_push_url'
+         ),
+         headers := jsonb_build_object(
+           'Authorization', 'Bearer ' || (
+             select decrypted_secret
+             from vault.decrypted_secrets
+             where name = 'jadwalcraft_cron_secret'
+           ),
+           'Content-Type', 'application/json'
+         ),
+         body := '{}'::jsonb
+       );
+     $$
+   );
+   ```
+
+Job tersebut memanggil backend setiap menit. Jangan menaruh nilai `CRON_SECRET`
+atau VAPID private key di repository.
 
 ## 6. Membuat akun admin
 
