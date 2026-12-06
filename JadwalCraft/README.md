@@ -112,7 +112,48 @@ http://localhost:3000/api/health
 
 Jika berhasil, server mengembalikan pesan `ARAHIN API aktif.`
 
-## 5. Membuat akun admin
+## 5. Deploy ke Vercel dengan Supabase
+
+Vercel menjalankan API sebagai serverless function. File `api/[...path].js`
+meneruskan route `/api/*` ke Express app, sedangkan folder `public/` menjadi
+frontend statis.
+
+1. Push repository ke GitHub, lalu import ke Vercel.
+2. Atur **Root Directory** ke `JadwalCraft` dan deploy. Vercel memasang
+   dependency dari `package-lock.json`; jangan jalankan `npm start` sebagai
+   proses server di Vercel.
+3. Buat tabel sekali melalui Supabase **SQL Editor**, dengan menjalankan isi
+   `database/schema.sql`.
+4. Di Vercel **Settings → Environment Variables**, atur:
+
+   ```text
+   NODE_ENV=production
+   FRONTEND_ORIGIN=https://nama-project.vercel.app
+   DB_HOST=host-transaction-pooler-supabase
+   DB_PORT=6543
+   DB_NAME=postgres
+   DB_USER=username-transaction-pooler
+   DB_PASSWORD=password-database
+   DB_SSL=true
+   JWT_SECRET=secret-acak-minimal-32-karakter
+   JWT_EXPIRES_IN=7d
+   BCRYPT_ROUNDS=12
+   VAPID_PUBLIC_KEY=public-key
+   VAPID_PRIVATE_KEY=private-key
+   VAPID_SUBJECT=mailto:email-kontak@example.com
+   ```
+
+   Gunakan host, port, dan username persis seperti yang diberikan Supabase
+   untuk **Transaction Pooler**. Jangan masukkan `.env` ke GitHub; simpan
+   semua nilai rahasia di Environment Variables Vercel.
+5. Redeploy setelah mengubah Environment Variables, lalu cek
+   `https://nama-project.vercel.app/api/health`.
+
+Vercel tidak menjaga proses Node tetap hidup. Karena itu timer Web Push yang
+dijalankan `src/server.js` tidak berjalan di Vercel; pengiriman pengingat saat
+aplikasi tertutup perlu dijalankan melalui scheduler terpisah.
+
+## 6. Membuat akun admin
 
 Pendaftaran publik selalu menghasilkan role `user`. Setelah membuat akun yang akan dijadikan admin, jalankan SQL berikut melalui pgAdmin/Query Tool:
 
@@ -124,7 +165,7 @@ WHERE email = 'email-admin-kamu@example.com';
 
 Admin tersebut harus login kembali agar token dan role terbarui. Endpoint pengelolaan daftar pengguna hanya dapat diakses role `admin`.
 
-## 6. Struktur folder
+## 7. Struktur folder
 
 ```text
 ARAHIN-backend/
@@ -160,7 +201,7 @@ ARAHIN-backend/
 └── README.md
 ```
 
-## 7. Endpoint API
+## 8. Endpoint API
 
 Semua endpoint di bawah menggunakan prefix `http://localhost:3000/api`.
 Endpoint yang memerlukan login harus menyertakan header:

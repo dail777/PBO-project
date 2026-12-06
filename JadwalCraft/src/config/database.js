@@ -17,7 +17,7 @@ class Database {
       user: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
       ssl: sslEnabled ? { rejectUnauthorized: false } : false,
-      max: 10,
+      max: process.env.VERCEL ? 1 : 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
     });
