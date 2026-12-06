@@ -93,7 +93,11 @@ class PushNotificationService {
         const guidance = ['ENOTFOUND', 'EAI_AGAIN'].includes(error.code)
           ? ' Periksa koneksi internet, DNS, firewall, atau proxy pada server.'
           : '';
-        console.error(`Gagal mengirim Web Push: ${cause}${error.message}.${guidance}`);
+        const status = error.statusCode ? `HTTP ${error.statusCode}: ` : '';
+        const response = typeof error.body === 'string'
+          ? ` Respons provider: ${error.body.replace(/\s+/g, ' ').slice(0, 300)}`
+          : '';
+        console.error(`Gagal mengirim Web Push: ${status}${cause}${error.message}.${response}${guidance}`);
       }
     }
   }

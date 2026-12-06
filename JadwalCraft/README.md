@@ -418,6 +418,8 @@ VAPID_SUBJECT=mailto:alamat-email-kontak-kamu@example.com
 
 `VAPID_SUBJECT` adalah alamat kontak aplikasi. Simpan private key hanya di `.env`; jangan kirimkan ke orang lain atau unggah ke GitHub. File `.env` sudah dikecualikan dari Git. Pertahankan pasangan key yang sama setelah perangkat berlangganan; menggantinya akan membuat subscription lama tidak cocok. Setelah mengisi `.env`, mulai ulang backend (`Ctrl+C`, lalu `npm run dev`). Pengguna kemudian perlu membuka Pengaturan, mengaktifkan notifikasi, dan mengizinkan notifikasi dari browser. Pengiriman Web Push diperiksa oleh server setiap 30 detik.
 
+Jika pasangan VAPID diganti di Vercel, redeploy lalu tekan **Perbarui Notifikasi Perangkat** di setiap perangkat agar subscription lama diganti dengan yang memakai public key terbaru.
+
 PWA dan service worker memerlukan secure context. `http://localhost` didukung untuk development; deployment harus memakai HTTPS. Di Android, gunakan menu browser untuk memasang aplikasi ke Home Screen. Di iPhone, buka situs di Safari lalu pilih Bagikan → Add to Home Screen; Web Push iPhone membutuhkan iOS 16.4 atau lebih baru dan aplikasi sudah terpasang.
 
 ### Backup dan impor

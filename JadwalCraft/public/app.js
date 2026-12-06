@@ -811,13 +811,6 @@
     const decoded = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
     return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
   }
-  function hasApplicationServerKey(subscription, expectedKey) {
-    const currentKey = subscription.options?.applicationServerKey;
-    if (!currentKey) return true;
-    const currentBytes = new Uint8Array(currentKey);
-    return currentBytes.length === expectedKey.length
-      && currentBytes.every((value, index) => value === expectedKey[index]);
-  }
   async function enablePushNotifications() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       notify('Browser ini tidak mendukung notifikasi push. Coba Chrome, Firefox, atau Safari versi terbaru.', true);
@@ -854,17 +847,21 @@
       }
       const registration = await navigator.serviceWorker.register('/service-worker.js');
       const applicationServerKey = decodeApplicationServerKey(config.data.public_key);
+      state.pushEnabled = false;
       let subscription = await registration.pushManager.getSubscription();
-      if (subscription && !hasApplicationServerKey(subscription, applicationServerKey)) {
-        await subscription.unsubscribe();
-        subscription = null;
-      }
-      if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey,
+      if (subscription) {
+        await request('/notifications/push-subscriptions', {
+          method: 'DELETE',
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
+        if (!await subscription.unsubscribe()) {
+          throw new Error('Subscription notifikasi lama gagal diperbarui.');
+        }
       }
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
       await request('/notifications/push-subscriptions', {
         method: 'POST',
         body: JSON.stringify({
