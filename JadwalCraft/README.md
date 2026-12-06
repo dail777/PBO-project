@@ -117,6 +117,8 @@ Jika berhasil, server mengembalikan pesan `ARAHIN API aktif.`
 Vercel menjalankan API sebagai serverless function. File `api/[...path].js`
 meneruskan route `/api/*` ke Express app, sedangkan folder `public/` menjadi
 frontend statis.
+Rewrite di `vercel.json` meneruskan route API bertingkat ke fungsi catch-all;
+tanpanya, Vercel dapat mengembalikan 404 sebelum request mencapai Express.
 
 1. Push repository ke GitHub, lalu import ke Vercel.
 2. Atur **Root Directory** ke `JadwalCraft` dan deploy. Vercel memasang
