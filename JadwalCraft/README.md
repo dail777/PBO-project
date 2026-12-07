@@ -294,7 +294,7 @@ Response login/registrasi berisi `data.user` dan `data.token`. Simpan token di f
 | PATCH | `/users/admin/users/:id/password` | Ganti password user lain (admin; sesi user dicabut) |
 | DELETE | `/users/admin/users/:id` | Hapus user lain beserta datanya (admin) |
 
-Pengaturan akun pada frontend menyediakan ganti password, hapus data jadwal, dan hapus akun. Panel admin tersedia untuk akun ber-role `admin`; angka push perangkat aktif menghitung user unik yang memiliki setidaknya satu baris pada `push_subscriptions`. Admin tidak dapat mengubah password atau menghapus akunnya sendiri melalui aksi pengelolaan user; gunakan pengaturan akun.
+Pengaturan akun pada frontend menyediakan ganti username/password, hapus data jadwal, dan hapus akun. Panel admin tersedia untuk akun ber-role `admin`; angka push perangkat aktif menghitung user unik yang memiliki setidaknya satu baris pada `push_subscriptions`. Admin tidak dapat mengubah password atau menghapus akunnya sendiri melalui aksi pengelolaan user; gunakan pengaturan akun.
 
 Contoh ubah password:
 

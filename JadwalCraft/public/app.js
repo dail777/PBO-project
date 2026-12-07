@@ -842,6 +842,7 @@
           <p class="account-name">${escapeHtml(state.user.username)} · ${escapeHtml(state.user.email)}</p>
           <section class="account-actions">
             <h2>Akun</h2>
+            <button class="recap-button settings-secondary" id="change-account-username">Ganti Username</button>
             <button class="recap-button settings-secondary" id="change-account-password">Ganti Password</button>
             <button class="recap-button settings-secondary" id="delete-account-data">Hapus Data Jadwal</button>
             <button class="recap-button account-danger" id="delete-account">Hapus Akun</button>
@@ -853,6 +854,7 @@
     document.querySelector('#enable-push').addEventListener('click', enablePushNotifications);
     document.querySelector('#logout-settings').addEventListener('click', logout);
     document.querySelector('#manage-categories').addEventListener('click', () => changeView('categories'));
+    document.querySelector('#change-account-username').addEventListener('click', openChangeUsernameDialog);
     document.querySelector('#change-account-password').addEventListener('click', openChangePasswordDialog);
     document.querySelector('#delete-account-data').addEventListener('click', deleteAccountData);
     document.querySelector('#delete-account').addEventListener('click', deleteOwnAccount);
@@ -898,6 +900,40 @@
     });
     document.querySelector('#admin-previous').addEventListener('click', () => loadAdminUsers(Math.max(0, state.adminPagination.offset - state.adminPagination.limit)).then(renderAdminUsers).catch((error) => notify(error.message, true)));
     document.querySelector('#admin-next').addEventListener('click', () => loadAdminUsers(state.adminPagination.offset + state.adminPagination.limit).then(renderAdminUsers).catch((error) => notify(error.message, true)));
+  }
+
+  function openChangeUsernameDialog() {
+    dialog.innerHTML = `
+      <form class="dialog-content account-dialog" id="change-username-form">
+        <div class="dialog-heading"><h2>Ganti username</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+        <div class="field"><label for="new-username">Username baru</label><input id="new-username" name="username" type="text" value="${escapeAttribute(state.user.username)}" minlength="3" maxlength="40" pattern="[A-Za-z0-9_.-]{3,40}" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+        <p class="error-text" id="username-error" role="alert"></p>
+        <div class="dialog-actions"><button class="secondary-btn" type="button" data-close>Batal</button><button class="primary-btn" type="submit">Simpan username</button></div>
+      </form>`;
+    dialog.showModal();
+    dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', closeDialog));
+    dialog.querySelector('#change-username-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const username = new FormData(event.currentTarget).get('username').trim();
+      const submit = event.currentTarget.querySelector('[type=submit]');
+      const errorNode = dialog.querySelector('#username-error');
+      submit.disabled = true;
+      try {
+        const result = await request('/users/me/username', {
+          method: 'PATCH',
+          body: JSON.stringify({ username }),
+        });
+        state.user = result.data.user;
+        const welcomeName = document.querySelector('.topbar-welcome strong');
+        if (welcomeName) welcomeName.textContent = state.user.username;
+        closeDialog();
+        renderSettings();
+        notify(result.message);
+      } catch (error) {
+        errorNode.textContent = error.message;
+        submit.disabled = false;
+      }
+    });
   }
 
   function openChangePasswordDialog() {
