@@ -81,8 +81,18 @@ class UserController {
   static async adminList(req, res) {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
     const offset = Math.max(0, Number(req.query.offset || 0));
-    const users = await User.listUsers({ limit, offset });
-    res.json({ success: true, data: { users, pagination: { limit, offset } } });
+    const [users, summary] = await Promise.all([
+      User.listUsers({ limit, offset }),
+      User.adminSummary(),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        users,
+        summary,
+        pagination: { limit, offset, hasMore: offset + users.length < summary.totalUsers },
+      },
+    });
   }
 
   static async adminChangeRole(req, res) {
@@ -93,6 +103,30 @@ class UserController {
     if (!user) throw new HttpError(404, 'Pengguna tidak ditemukan.');
     await Session.revokeAllForUser(user.id);
     res.json({ success: true, message: 'Role pengguna berhasil diubah. Pengguna perlu login kembali.', data: { user } });
+  }
+
+  static async adminChangePassword(req, res) {
+    const { newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      throw new HttpError(400, 'Password baru minimal 8 karakter.');
+    }
+    if (req.params.id === req.user.id) {
+      throw new HttpError(400, 'Gunakan pengaturan akun untuk mengganti password sendiri.');
+    }
+    const rounds = Math.min(15, Math.max(10, Number(process.env.BCRYPT_ROUNDS || 12)));
+    const user = await User.updatePassword(req.params.id, await bcrypt.hash(newPassword, rounds));
+    if (!user) throw new HttpError(404, 'Pengguna tidak ditemukan.');
+    await Session.revokeAllForUser(user.id);
+    res.json({ success: true, message: 'Password pengguna berhasil diubah. Semua sesi pengguna tersebut telah dinonaktifkan.' });
+  }
+
+  static async adminDelete(req, res) {
+    if (req.params.id === req.user.id) {
+      throw new HttpError(400, 'Gunakan pengaturan akun untuk menghapus akun sendiri.');
+    }
+    const user = await User.deleteById(req.params.id);
+    if (!user) throw new HttpError(404, 'Pengguna tidak ditemukan.');
+    res.json({ success: true, message: `Akun ${user.username} dan seluruh datanya berhasil dihapus.` });
   }
 }
 

@@ -67,7 +67,11 @@ class User {
   }
 
   static async updatePassword(id, passwordHash) {
-    await db.query('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [id, passwordHash]);
+    const { rows } = await db.query(
+      `UPDATE users SET password_hash = $2, updated_at = NOW()
+       WHERE id = $1 RETURNING id, username, email, role, created_at`, [id, passwordHash]
+    );
+    return rows[0] || null;
   }
 
   static async delete(id) {
@@ -76,10 +80,34 @@ class User {
 
   static async listUsers({ limit = 50, offset = 0 }) {
     const { rows } = await db.query(
-      `SELECT id, username, email, role, created_at
-       FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2`, [limit, offset]
+      `SELECT u.id, u.username, u.email, u.role, u.created_at,
+              EXISTS (
+                SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id
+              ) AS push_notifications_enabled
+       FROM users u
+       ORDER BY u.created_at DESC LIMIT $1 OFFSET $2`, [limit, offset]
     );
     return rows;
+  }
+
+  static async adminSummary() {
+    const { rows } = await db.query(
+      `SELECT COUNT(DISTINCT u.id) AS total_users,
+              COUNT(DISTINCT ps.user_id) AS push_enabled_users
+       FROM users u
+       LEFT JOIN push_subscriptions ps ON ps.user_id = u.id`
+    );
+    return {
+      totalUsers: Number(rows[0].total_users),
+      pushEnabledUsers: Number(rows[0].push_enabled_users),
+    };
+  }
+
+  static async deleteById(id) {
+    const { rows } = await db.query(
+      'DELETE FROM users WHERE id = $1 RETURNING id, username, email', [id]
+    );
+    return rows[0] || null;
   }
 
   static async updateRole(id, role) {

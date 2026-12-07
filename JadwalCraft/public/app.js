@@ -13,6 +13,10 @@
     search: '',
     searchResults: [],
     settings: { enabled: true, reminder_minutes: 15 },
+    adminUsers: [],
+    adminSummary: { totalUsers: 0, pushEnabledUsers: 0 },
+    adminPagination: { limit: 50, offset: 0, hasMore: false },
+    recapRequestId: 0,
     reminderTimer: null,
     statusTimer: null,
     reminderCheckRunning: false,
@@ -80,6 +84,57 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('visible'), 3200);
   }
+  function closeDialog() {
+    if (dialog.open) dialog.close();
+  }
+  function openForgotPasswordDialog() {
+    dialog.innerHTML = `
+      <section class="dialog-content account-dialog">
+        <div class="dialog-heading"><h2>Lupa password?</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+        <p class="dialog-copy">Untuk mengganti password, silakan hubungi admin melalui Instagram:</p>
+        <div class="contact-list">
+          <a class="contact-link" href="https://www.instagram.com/dail.1" target="_blank" rel="noopener noreferrer">Dail <span>@dail.1 ↗</span></a>
+          <a class="contact-link" href="https://www.instagram.com/gmuharraran" target="_blank" rel="noopener noreferrer">Ghiyas <span>@gmuharraran ↗</span></a>
+          <a class="contact-link" href="https://www.instagram.com/byt_qmadzraj" target="_blank" rel="noopener noreferrer">Kholil <span>@byt_qmadzraj ↗</span></a>
+        </div>
+      </section>`;
+    dialog.showModal();
+    dialog.querySelector('[data-close]').addEventListener('click', closeDialog);
+  }
+  function showConfirmation({ title, message, confirmLabel = 'Ya, lanjutkan', requirePassword = false }) {
+    dialog.innerHTML = `
+      <form class="dialog-content account-dialog" id="confirmation-form">
+        <div class="dialog-heading"><h2>${escapeHtml(title)}</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+        <p class="dialog-copy">${escapeHtml(message)}</p>
+        ${requirePassword ? '<div class="field"><label for="confirm-password">Password saat ini</label><input id="confirm-password" name="password" type="password" autocomplete="current-password" required></div>' : ''}
+        <div class="dialog-actions">
+          <button class="secondary-btn" type="button" data-close>Batal</button>
+          <button class="danger-btn" type="submit">${escapeHtml(confirmLabel)}</button>
+        </div>
+      </form>`;
+    dialog.showModal();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        dialog.removeEventListener('close', onClose);
+        resolve(result);
+      };
+      const onClose = () => finish(null);
+      dialog.addEventListener('close', onClose);
+      dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => {
+        closeDialog();
+        finish(null);
+      }));
+      dialog.querySelector('#confirmation-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const password = new FormData(event.currentTarget).get('password');
+        finish({ confirmed: true, password });
+        closeDialog();
+      });
+    });
+  }
   function initials(name = '') { return name.trim().slice(0, 2).toUpperCase() || 'A'; }
   function escapeAttribute(value) { return escapeHtml(value); }
   async function resolveApiBase() {
@@ -144,14 +199,30 @@
     state.activityTypes = results[1].data.activity_types;
   }
   async function loadRecap(from, to) {
-    const result = await request(`/recap?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const requestId = ++state.recapRequestId;
+    let result;
+    try {
+      result = await request(`/recap?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    } catch (error) {
+      if (requestId !== state.recapRequestId) return false;
+      throw error;
+    }
+    if (requestId !== state.recapRequestId) return false;
     state.recap = result.data.recap;
+    return true;
   }
   async function loadSearch(query = state.search) {
     const first = startOfMonth(state.month);
     const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
     const result = await request(`/schedules/search?from=${dateString(first)}&to=${dateString(last)}&q=${encodeURIComponent(query)}`);
     state.searchResults = result.data.schedules;
+  }
+  async function loadAdminUsers(offset = state.adminPagination.offset) {
+    if (state.user.role !== 'admin') throw new Error('Panel ini hanya dapat diakses oleh admin.');
+    const result = await request(`/users/admin/users?limit=${state.adminPagination.limit}&offset=${offset}`);
+    state.adminUsers = result.data.users;
+    state.adminSummary = result.data.summary;
+    state.adminPagination = { ...result.data.pagination };
   }
   function renderLanding() {
     app.innerHTML = `
@@ -169,7 +240,7 @@
           <div class="about-copy"><h2>APA SIH JADWAL CRAFT?</h2><p>Jadwal Craft merupakan platform untuk mengatur jadwal sehari-hari. Jika kalian sulit mengatur jadwal karena sering ada yang bentrok, maka gunakan Jadwal Craft.</p></div>
           <h2 class="developer-heading">PROFIL DEVELOPER</h2>
           <div class="developer-grid">
-            <article class="developer-card"><img src="/images/developer-1.jpg" alt="Developer Jadwal Craft"><h3>Ahmad Dzul Mukarrom</h3><p>Front End Developer</p></article>
+            <article class="developer-card"><img src="/images/developer-1.jpg" alt="Developer Jadwal Craft"><h3>Ahmad Dail Mukarrom</h3><p>Front End Developer</p></article>
             <article class="developer-card"><img src="/images/developer-2.jpg" alt="Ghiyas Muharraran"><h3>Ghiyas Muharraran</h3><p>Backend</p></article>
             <article class="developer-card"><img src="/images/developer-3.jpg" alt="Kholil Firdaus"><h3>Kholil Firdaus</h3><p>Quality Control</p></article>
           </div>
@@ -195,7 +266,7 @@
           <p class="error-text" id="auth-error" role="alert"></p>
           <button class="auth-submit" type="submit">${state.authMode === 'login' ? 'Login' : 'Daftar'}</button>
           <p class="auth-switch-line">${state.authMode === 'login' ? 'Belum punya akun?' : 'Sudah punya akun?'} <button type="button" data-auth-mode="${state.authMode === 'login' ? 'register' : 'login'}">${state.authMode === 'login' ? 'Daftar di sini' : 'Login di sini'}</button></p>
-          ${state.authMode === 'login' ? '<button class="forgot-password" type="button" disabled>Lupa password?</button>' : ''}
+          ${state.authMode === 'login' ? '<button class="forgot-password" type="button">Lupa password?</button>' : ''}
         </form>
       </main>`;
     app.querySelectorAll('[data-auth-mode]').forEach((button) => button.addEventListener('click', () => {
@@ -203,6 +274,7 @@
       renderAuth();
     }));
     app.querySelector('#auth-form').addEventListener('submit', submitAuth);
+    app.querySelector('.forgot-password')?.addEventListener('click', openForgotPasswordDialog);
   }
   async function submitAuth(event) {
     event.preventDefault();
@@ -249,12 +321,13 @@
           <span class="topbar-brand">Jadwal Craft</span>
         </header>
         <main class="app-content" id="content"></main>
-        <nav class="bottom-navigation" aria-label="Menu utama">
+        <nav class="bottom-navigation ${state.user.role === 'admin' ? 'admin-navigation' : ''}" aria-label="Menu utama">
           <button data-view="calendar" class="${state.view === 'calendar' ? 'active' : ''}"><span class="nav-symbol">▦</span><span>Jadwalku</span></button>
           <button data-view="search" class="${state.view === 'search' ? 'active' : ''}"><span class="nav-symbol">⌕</span><span>Cari Jadwal</span></button>
           <button class="nav-add" data-action="new-schedule" aria-label="Tambah kegiatan"><span>＋</span></button>
           <button data-view="recap" class="${state.view === 'recap' ? 'active' : ''}"><span class="nav-symbol">▤</span><span>Rekap Jadwal</span></button>
           <button data-view="settings" class="${state.view === 'settings' ? 'active' : ''}"><span class="nav-symbol">⚙</span><span>Pengaturan</span></button>
+          ${state.user.role === 'admin' ? `<button data-view="admin" class="${state.view === 'admin' ? 'active' : ''}"><span class="nav-symbol">♙</span><span>Admin</span></button>` : ''}
         </nav>
       </div>`;
     app.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => changeView(button.dataset.view)));
@@ -272,6 +345,7 @@
         const result = await request('/notifications/settings');
         state.settings = result.data.settings;
       }
+      if (view === 'admin') await loadAdminUsers(0);
       app.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
       renderView();
     } catch (error) { notify(error.message, true); }
@@ -282,6 +356,7 @@
     if (state.view === 'recap') renderRecap();
     if (state.view === 'categories') renderCategories();
     if (state.view === 'settings') renderSettings();
+    if (state.view === 'admin') renderAdminUsers();
   }
   function renderCalendar() {
     const first = startOfMonth(state.month);
@@ -662,6 +737,32 @@
     const { from, to } = defaultPeriod();
     await loadRecap(from, to);
   }
+  function updateRecapSummary(recap) {
+    const summary = document.querySelector('#recap-summary');
+    if (!summary) return;
+    summary.innerHTML = `<strong>${Number(recap.total_activities)} Jadwal</strong><span>${Number(recap.total_hours || 0)} jam · ${recap.by_activity_type?.length || 0} kategori</span>`;
+  }
+  async function refreshRecapSummary() {
+    const from = document.querySelector('#recap-from').value;
+    const to = document.querySelector('#recap-to').value;
+    const summary = document.querySelector('#recap-summary');
+    if (!from || !to) {
+      state.recapRequestId++;
+      return;
+    }
+    if (from > to) {
+      state.recapRequestId++;
+      summary.textContent = 'Tanggal selesai harus setelah tanggal mulai.';
+      return;
+    }
+    summary.textContent = 'Memperbarui ringkasan...';
+    try {
+      if (await loadRecap(from, to)) updateRecapSummary(state.recap);
+    } catch (error) {
+      summary.textContent = `Gagal memperbarui ringkasan: ${error.message}`;
+      notify(error.message, true);
+    }
+  }
   function renderRecap() {
     const period = state.recap?.period || defaultPeriod();
     const recap = state.recap || { total_activities: 0, total_hours: 0, total_minutes: 0, schedules: [], by_activity_type: [] };
@@ -673,7 +774,7 @@
           <label class="recap-label" for="recap-format">Tipe File</label><select id="recap-format" name="format"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option><option value="pdf">PDF</option><option value="docx">Word (.docx)</option></select>
           <button class="recap-button recap-refresh" type="submit">Tampilkan Rekap</button>
           <button class="recap-button" type="button" id="recap-download">Unduh Rekap</button>
-          <div class="recap-summary"><strong>${recap.total_activities} Jadwal</strong><span>${Number(recap.total_hours || 0)} jam · ${recap.by_activity_type?.length || 0} kategori</span></div>
+          <div class="recap-summary" id="recap-summary"><strong>${Number(recap.total_activities)} Jadwal</strong><span>${Number(recap.total_hours || 0)} jam · ${recap.by_activity_type?.length || 0} kategori</span></div>
         </form>
       </section>`;
     document.querySelector('#recap-filter').addEventListener('submit', async (event) => {
@@ -681,9 +782,21 @@
       const form = new FormData(event.currentTarget);
       const from = form.get('from');
       const to = form.get('to');
-      if (from > to) { notify('Tanggal awal harus sebelum tanggal akhir.', true); return; }
-      try { await loadRecap(from, to); renderRecap(); } catch (error) { notify(error.message, true); }
+      if (from > to) {
+        state.recapRequestId++;
+        document.querySelector('#recap-summary').textContent = 'Tanggal selesai harus setelah tanggal mulai.';
+        notify('Tanggal awal harus sebelum tanggal akhir.', true);
+        return;
+      }
+      try {
+        if (await loadRecap(from, to)) updateRecapSummary(state.recap);
+      } catch (error) {
+        document.querySelector('#recap-summary').textContent = `Gagal memperbarui ringkasan: ${error.message}`;
+        notify(error.message, true);
+      }
     });
+    document.querySelector('#recap-from').addEventListener('change', refreshRecapSummary);
+    document.querySelector('#recap-to').addEventListener('change', refreshRecapSummary);
     document.querySelector('#recap-download').addEventListener('click', () => exportRecap(document.querySelector('#recap-format').value));
   }
   async function exportRecap(format) {
@@ -727,6 +840,12 @@
           <details class="install-guidance"><summary>Pasang di layar utama</summary><p><strong>Android:</strong> buka menu browser (⋮), lalu pilih “Install app” atau “Tambahkan ke layar utama”.</p><p><strong>iPhone:</strong> buka situs ini di Safari, tekan tombol Bagikan, lalu pilih “Add to Home Screen”. Notifikasi iPhone memerlukan iOS 16.4+, aplikasi sudah ditambahkan ke layar utama, dan situs menggunakan HTTPS.</p></details>
           <button class="recap-button settings-secondary" id="manage-categories">Kategori Kegiatan</button>
           <p class="account-name">${escapeHtml(state.user.username)} · ${escapeHtml(state.user.email)}</p>
+          <section class="account-actions">
+            <h2>Akun</h2>
+            <button class="recap-button settings-secondary" id="change-account-password">Ganti Password</button>
+            <button class="recap-button settings-secondary" id="delete-account-data">Hapus Data Jadwal</button>
+            <button class="recap-button account-danger" id="delete-account">Hapus Akun</button>
+          </section>
           <button class="logout-link" id="logout-settings">Keluar</button>
         </div>
       </section>`;
@@ -734,6 +853,176 @@
     document.querySelector('#enable-push').addEventListener('click', enablePushNotifications);
     document.querySelector('#logout-settings').addEventListener('click', logout);
     document.querySelector('#manage-categories').addEventListener('click', () => changeView('categories'));
+    document.querySelector('#change-account-password').addEventListener('click', openChangePasswordDialog);
+    document.querySelector('#delete-account-data').addEventListener('click', deleteAccountData);
+    document.querySelector('#delete-account').addEventListener('click', deleteOwnAccount);
+  }
+
+  function renderAdminUsers() {
+    const users = state.adminUsers;
+    document.querySelector('#content').innerHTML = `
+      <section class="admin-page">
+        <header class="page-heading">
+          <div><h1>Panel Admin</h1><p>Kelola akun dan pantau penggunaan pengingat.</p></div>
+        </header>
+        <div class="admin-stat-grid">
+          <article class="admin-stat-card"><span>Total user</span><strong>${Number(state.adminSummary.totalUsers)}</strong><small>Semua akun terdaftar</small></article>
+          <article class="admin-stat-card"><span>Push perangkat aktif</span><strong>${Number(state.adminSummary.pushEnabledUsers)}</strong><small>User yang mengaktifkan push di perangkat</small></article>
+        </div>
+        <section class="admin-panel">
+          <div class="panel-heading"><div><h2>Daftar pengguna</h2><p class="admin-caption">Password hanya dapat direset oleh admin atau pemilik akun.</p></div></div>
+          ${users.length ? `<div class="admin-user-list">${users.map((user) => `
+            <article class="admin-user-card">
+              <div class="admin-user-identity"><strong>${escapeHtml(user.username)}</strong><span>${escapeHtml(user.email)}</span></div>
+              <div class="admin-user-meta"><span class="role-pill ${user.role === 'admin' ? 'role-admin' : ''}">${escapeHtml(user.role)}</span><span class="notification-pill ${user.push_notifications_enabled ? 'is-enabled' : ''}">${user.push_notifications_enabled ? 'Push aktif' : 'Push belum aktif'}</span></div>
+              ${user.id === state.user.id ? '<span class="admin-self-label">Akun Anda</span>' : `<div class="admin-user-actions"><button class="secondary-btn" data-admin-password="${escapeAttribute(user.id)}">Ganti password</button><button class="danger-btn" data-admin-delete="${escapeAttribute(user.id)}">Hapus akun</button></div>`}
+            </article>`).join('')}</div>` : '<p class="empty-state">Belum ada pengguna.</p>'}
+          <div class="admin-pagination">
+            <button class="secondary-btn" id="admin-previous" ${state.adminPagination.offset === 0 ? 'disabled' : ''}>Sebelumnya</button>
+            <span>Menampilkan ${users.length ? state.adminPagination.offset + 1 : 0}–${state.adminPagination.offset + users.length} dari ${Number(state.adminSummary.totalUsers)}</span>
+            <button class="secondary-btn" id="admin-next" ${state.adminPagination.hasMore ? '' : 'disabled'}>Berikutnya</button>
+          </div>
+        </section>
+      </section>`;
+    document.querySelectorAll('[data-admin-password]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const user = users.find((item) => item.id === button.dataset.adminPassword);
+        if (user) openAdminPasswordDialog(user);
+      });
+    });
+    document.querySelectorAll('[data-admin-delete]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const user = users.find((item) => item.id === button.dataset.adminDelete);
+        if (user) deleteAdminUser(user);
+      });
+    });
+    document.querySelector('#admin-previous').addEventListener('click', () => loadAdminUsers(Math.max(0, state.adminPagination.offset - state.adminPagination.limit)).then(renderAdminUsers).catch((error) => notify(error.message, true)));
+    document.querySelector('#admin-next').addEventListener('click', () => loadAdminUsers(state.adminPagination.offset + state.adminPagination.limit).then(renderAdminUsers).catch((error) => notify(error.message, true)));
+  }
+
+  function openChangePasswordDialog() {
+    dialog.innerHTML = `
+      <form class="dialog-content account-dialog" id="change-password-form">
+        <div class="dialog-heading"><h2>Ganti password</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+        <div class="field"><label for="current-password">Password saat ini</label><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="new-password">Password baru</label><input id="new-password" name="newPassword" type="password" minlength="8" autocomplete="new-password" required></div>
+        <div class="field"><label for="confirm-new-password">Ulangi password baru</label><input id="confirm-new-password" name="confirmPassword" type="password" minlength="8" autocomplete="new-password" required></div>
+        <p class="error-text" id="password-error" role="alert"></p>
+        <div class="dialog-actions"><button class="secondary-btn" type="button" data-close>Batal</button><button class="primary-btn" type="submit">Simpan password</button></div>
+      </form>`;
+    dialog.showModal();
+    dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', closeDialog));
+    dialog.querySelector('#change-password-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const newPassword = form.get('newPassword');
+      const submit = event.currentTarget.querySelector('[type=submit]');
+      const errorNode = dialog.querySelector('#password-error');
+      if (newPassword !== form.get('confirmPassword')) {
+        errorNode.textContent = 'Konfirmasi password baru tidak sama.';
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const result = await request('/users/me/password', {
+          method: 'PATCH',
+          body: JSON.stringify({ currentPassword: form.get('currentPassword'), newPassword }),
+        });
+        closeDialog();
+        finishLocalLogout();
+        notify(`${result.message} Silakan login kembali.`);
+      } catch (error) {
+        errorNode.textContent = error.message;
+        submit.disabled = false;
+      }
+    });
+  }
+
+  async function deleteAccountData() {
+    const confirmation = await showConfirmation({
+      title: 'Hapus data jadwal?',
+      message: 'Semua jadwal, kategori buatan, dan riwayat notifikasi akan dihapus. Kategori bawaan akan dibuat kembali. Akun Anda tetap aktif.',
+      confirmLabel: 'Hapus data',
+    });
+    if (!confirmation) return;
+    try {
+      const result = await request('/users/me/data', { method: 'DELETE' });
+      notify(result.message);
+      await loadData();
+    } catch (error) { notify(error.message, true); }
+  }
+
+  async function deleteOwnAccount() {
+    const confirmation = await showConfirmation({
+      title: 'Hapus akun permanen?',
+      message: 'Akun dan semua data terkait akan dihapus permanen. Masukkan password saat ini untuk mengonfirmasi.',
+      confirmLabel: 'Hapus akun',
+      requirePassword: true,
+    });
+    if (!confirmation) return;
+    try {
+      const result = await request('/users/me', {
+        method: 'DELETE',
+        body: JSON.stringify({ password: confirmation.password }),
+      });
+      finishLocalLogout();
+      notify(result.message);
+    } catch (error) { notify(error.message, true); }
+  }
+
+  function openAdminPasswordDialog(user) {
+    dialog.innerHTML = `
+      <form class="dialog-content account-dialog" id="admin-password-form">
+        <div class="dialog-heading"><h2>Ganti password pengguna</h2><button class="dialog-close" type="button" data-close aria-label="Tutup">×</button></div>
+        <p class="dialog-copy">Akun: <strong>${escapeHtml(user.username)}</strong> (${escapeHtml(user.email)}). Semua sesi aktif pengguna akan dinonaktifkan.</p>
+        <div class="field"><label for="admin-new-password">Password baru</label><input id="admin-new-password" name="newPassword" type="password" minlength="8" autocomplete="new-password" required></div>
+        <div class="field"><label for="admin-confirm-password">Ulangi password baru</label><input id="admin-confirm-password" name="confirmPassword" type="password" minlength="8" autocomplete="new-password" required></div>
+        <p class="error-text" id="admin-password-error" role="alert"></p>
+        <div class="dialog-actions"><button class="secondary-btn" type="button" data-close>Batal</button><button class="primary-btn" type="submit">Simpan password</button></div>
+      </form>`;
+    dialog.showModal();
+    dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', closeDialog));
+    dialog.querySelector('#admin-password-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const newPassword = form.get('newPassword');
+      const errorNode = dialog.querySelector('#admin-password-error');
+      const submit = event.currentTarget.querySelector('[type=submit]');
+      if (newPassword !== form.get('confirmPassword')) {
+        errorNode.textContent = 'Konfirmasi password baru tidak sama.';
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const result = await request(`/users/admin/users/${encodeURIComponent(user.id)}/password`, {
+          method: 'PATCH',
+          body: JSON.stringify({ newPassword }),
+        });
+        closeDialog();
+        notify(result.message);
+      } catch (error) {
+        errorNode.textContent = error.message;
+        submit.disabled = false;
+      }
+    });
+  }
+
+  async function deleteAdminUser(user) {
+    const confirmation = await showConfirmation({
+      title: 'Hapus akun pengguna?',
+      message: `Akun ${user.username} (${user.email}) dan seluruh data terkait akan dihapus permanen.`,
+      confirmLabel: 'Hapus akun',
+    });
+    if (!confirmation) return;
+    try {
+      const result = await request(`/users/admin/users/${encodeURIComponent(user.id)}`, { method: 'DELETE' });
+      if (state.adminPagination.offset > 0 && state.adminUsers.length === 1) {
+        state.adminPagination.offset = Math.max(0, state.adminPagination.offset - state.adminPagination.limit);
+      }
+      await loadAdminUsers(state.adminPagination.offset);
+      renderAdminUsers();
+      notify(result.message);
+    } catch (error) { notify(error.message, true); }
   }
   async function saveSettings() {
     const enabled = document.querySelector('#reminder-enabled').checked;
@@ -885,16 +1174,21 @@
       notify(`Gagal mengaktifkan notifikasi: ${error.message}`, true);
     }
   }
-  async function logout() {
-    try { await request('/auth/logout', { method: 'POST' }); }
-    catch (error) { if (error.status !== 401) notify(error.message, true); }
+  function finishLocalLogout() {
     clearToken();
     state.user = null;
     state.schedules = [];
     state.activityTypes = [];
+    state.adminUsers = [];
+    state.view = 'calendar';
     clearInterval(state.reminderTimer);
     clearInterval(state.statusTimer);
     renderLanding();
+  }
+  async function logout() {
+    try { await request('/auth/logout', { method: 'POST' }); }
+    catch (error) { if (error.status !== 401) notify(error.message, true); }
+    finishLocalLogout();
   }
   async function initialize() {
     API_BASE = await resolveApiBase();
