@@ -53,9 +53,9 @@ class RecapController {
     if (format === 'xlsx') {
       const ExcelJS = require('exceljs');
       const workbook = new ExcelJS.Workbook();
-      workbook.creator = 'ARAHIN';
+      workbook.creator = 'JadwalCraft';
       const sheet = workbook.addWorksheet('Rekap Jadwal');
-      sheet.addRow([`Rekap Jadwal ARAHIN (${from} - ${to})`]);
+      sheet.addRow([`Rekap Jadwal Craft (${from} - ${to})`]);
       sheet.addRow([`Total kegiatan: ${recap.total_activities}`, `Total durasi: ${recap.total_hours} jam`]);
       sheet.addRow([]);
       const headers = Object.keys(rows[0] || {
@@ -79,7 +79,7 @@ class RecapController {
       res.setHeader('Content-Disposition', `attachment; filename="${fileBase}.pdf"`);
       const doc = new PDFDocument({ margin: 40, size: 'A4' });
       doc.pipe(res);
-      doc.fontSize(18).text('Rekap Jadwal ARAHIN', { align: 'center' });
+      doc.fontSize(18).text('Rekap Jadwal Craft', { align: 'center' });
       doc.moveDown(0.4).fontSize(10).text(`Periode: ${from} sampai ${to}`);
       doc.text(`Total kegiatan: ${recap.total_activities} | Total durasi: ${recap.total_hours} jam`);
       doc.moveDown();
@@ -106,7 +106,7 @@ class RecapController {
         ].map((text) => new TableCell({ children: [new Paragraph({ text: String(text || '') })] })) })),
       ];
       const doc = new Document({ sections: [{ children: [
-        new Paragraph({ text: 'Rekap Jadwal ARAHIN', heading: HeadingLevel.TITLE }),
+        new Paragraph({ text: 'Rekap Jadwal Craft', heading: HeadingLevel.TITLE }),
         new Paragraph({ text: `Periode: ${from} sampai ${to}` }),
         new Paragraph({ text: `Total kegiatan: ${recap.total_activities} | Total durasi: ${recap.total_hours} jam` }),
         new Table({ rows: tableRows, width: { size: 100, type: WidthType.PERCENTAGE } }),
