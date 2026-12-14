@@ -170,6 +170,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .recap-label { margin-top: 5px; color: #354552; font-size: 10px; }
 .recap-card input, .recap-card select, .settings-card-figma > input { width: 100%; height: 34px; padding: 5px 9px; border: 0; border-radius: 4px; color: white; background: #336f8a; font-size: 11px; }
 .recap-card input[type="date"] { min-width: 0; max-width: 100%; }
+@supports (-webkit-touch-callout: none) {
+  .recap-card input[type="date"] {
+    display: block;
+    height: 44px;
+    padding: 8px 10px;
+    -webkit-appearance: none;
+    appearance: none;
+    font-size: 16px;
+    line-height: 1.2;
+    text-align: left;
+  }
+  .recap-card input[type="date"]::-webkit-date-and-time-value {
+    min-width: 0;
+    text-align: left;
+  }
+  .recap-card input[type="date"]::-webkit-calendar-picker-indicator {
+    margin: 0;
+  }
+}
 .recap-button { min-height: 36px; margin-top: 8px; border: 0; border-radius: 4px; color: #fff; background: #316d89; font-size: 11px; font-weight: 700; }
 .recap-refresh { background: #244e68; }
 .recap-summary { display: flex; flex-direction: column; gap: 4px; padding-top: 13px; color: #667580; text-align: center; font-size: 10px; }
