@@ -5,7 +5,7 @@ const auth = require('../middlewares/authMiddleware');
 const router = express.Router();
 router.use(auth);
 router.post('/check-conflicts', ScheduleController.checkConflicts);
-router.get('/search', ScheduleController.list);
+router.get('/search', ScheduleController.search);
 router.get('/', ScheduleController.list);
 router.post('/', ScheduleController.create);
 router.get('/:id', ScheduleController.getOne);

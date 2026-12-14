@@ -47,6 +47,16 @@ class Schedule {
     return rows;
   }
 
+  static async listAllOverridesForUser(userId) {
+    const { rows } = await db.query(
+      `SELECT so.schedule_id, so.occurrence_date, so.actual_date, so.start_time, so.end_time
+       FROM schedule_occurrence_overrides so
+       JOIN schedules s ON s.id = so.schedule_id AND s.user_id = $1`,
+      [userId]
+    );
+    return rows;
+  }
+
   static async listOverridesForUser({ userId, from, to }, client = db) {
     const { rows } = await client.query(
       `SELECT so.schedule_id, so.occurrence_date, so.actual_date, so.start_time, so.end_time,

@@ -212,9 +212,7 @@
     return true;
   }
   async function loadSearch(query = state.search) {
-    const first = startOfMonth(state.month);
-    const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
-    const result = await request(`/schedules/search?from=${dateString(first)}&to=${dateString(last)}&q=${encodeURIComponent(query)}`);
+    const result = await request(`/schedules/search?q=${encodeURIComponent(query)}`);
     state.searchResults = result.data.schedules;
   }
   async function loadAdminUsers(offset = state.adminPagination.offset) {
@@ -728,13 +726,13 @@
       notify('Kategori berhasil dihapus.');
     } catch (error) { notify(error.message, true); }
   }
-  function defaultPeriod() {
-    const first = startOfMonth(new Date());
+  function defaultPeriod(date = state.month) {
+    const first = startOfMonth(date);
     const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
     return { from: dateString(first), to: dateString(last) };
   }
   async function updateRecapView() {
-    const { from, to } = defaultPeriod();
+    const { from, to } = defaultPeriod(state.month);
     await loadRecap(from, to);
   }
   function updateRecapSummary(recap) {
@@ -764,37 +762,18 @@
     }
   }
   function renderRecap() {
-    const period = state.recap?.period || defaultPeriod();
+    const period = state.recap?.period || defaultPeriod(state.month);
     const recap = state.recap || { total_activities: 0, total_hours: 0, total_minutes: 0, schedules: [], by_activity_type: [] };
     document.querySelector('#content').innerHTML = `
       <section class="recap-page">
-        <form class="recap-card" id="recap-filter">
+        <div class="recap-card">
           <label class="recap-label" for="recap-from">Tanggal Mulai</label><input id="recap-from" name="from" type="date" value="${escapeAttribute(period.from)}" required>
           <label class="recap-label" for="recap-to">Tanggal Selesai</label><input id="recap-to" name="to" type="date" value="${escapeAttribute(period.to)}" required>
           <label class="recap-label" for="recap-format">Tipe File</label><select id="recap-format" name="format"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option><option value="pdf">PDF</option><option value="docx">Word (.docx)</option></select>
-          <button class="recap-button recap-refresh" type="submit">Tampilkan Rekap</button>
           <button class="recap-button" type="button" id="recap-download">Unduh Rekap</button>
           <div class="recap-summary" id="recap-summary"><strong>${Number(recap.total_activities)} Jadwal</strong><span>${Number(recap.total_hours || 0)} jam · ${recap.by_activity_type?.length || 0} kategori</span></div>
-        </form>
+        </div>
       </section>`;
-    document.querySelector('#recap-filter').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const form = new FormData(event.currentTarget);
-      const from = form.get('from');
-      const to = form.get('to');
-      if (from > to) {
-        state.recapRequestId++;
-        document.querySelector('#recap-summary').textContent = 'Tanggal selesai harus setelah tanggal mulai.';
-        notify('Tanggal awal harus sebelum tanggal akhir.', true);
-        return;
-      }
-      try {
-        if (await loadRecap(from, to)) updateRecapSummary(state.recap);
-      } catch (error) {
-        document.querySelector('#recap-summary').textContent = `Gagal memperbarui ringkasan: ${error.message}`;
-        notify(error.message, true);
-      }
-    });
     document.querySelector('#recap-from').addEventListener('change', refreshRecapSummary);
     document.querySelector('#recap-to').addEventListener('change', refreshRecapSummary);
     document.querySelector('#recap-download').addEventListener('click', () => exportRecap(document.querySelector('#recap-format').value));

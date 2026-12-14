@@ -26,6 +26,12 @@ class ScheduleController {
     res.json({ success: true, data: { schedules, period: { from, to } } });
   }
 
+  static async search(req, res) {
+    const query = req.query.q ? String(req.query.q).trim() : '';
+    const schedules = await ScheduleService.search(req.user.id, query);
+    res.json({ success: true, data: { schedules } });
+  }
+
   static async getOne(req, res) {
     const schedule = await Schedule.findById(req.params.id, req.user.id);
     if (!schedule) throw new HttpError(404, 'Jadwal tidak ditemukan.');

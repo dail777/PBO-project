@@ -64,6 +64,21 @@ class ScheduleService {
       Schedule.listByUser({ userId, from, to, activityTypeId, q }),
       Schedule.listOverridesForUser({ userId, from, to }),
     ]);
+    return this.expandRows(rows, overrides, from, to);
+  }
+
+  static async search(userId, query) {
+    const [allRows, overrides] = await Promise.all([
+      Schedule.listAllForUser(userId),
+      Schedule.listAllOverridesForUser(userId),
+    ]);
+    const normalizedQuery = query.toLowerCase();
+    const rows = allRows.filter((item) => !normalizedQuery
+      || `${item.title} ${item.description || ''} ${item.activity_type_name}`.toLowerCase().includes(normalizedQuery));
+    return this.expandRows(rows, overrides);
+  }
+
+  static expandRows(rows, overrides, from, to) {
     const overrideMap = new Map(overrides.map((override) => [
       `${override.schedule_id}:${override.occurrence_date}`,
       override,
@@ -71,10 +86,12 @@ class ScheduleService {
     const result = [];
     const seen = new Set();
     for (const row of rows) {
-      for (const occurrence of expandSchedule(row, from, to)) {
+      const rangeFrom = from || row.schedule_date;
+      const rangeTo = to || (row.repeat_type === 'none' ? row.schedule_date : row.repeat_until);
+      for (const occurrence of expandSchedule(row, rangeFrom, rangeTo)) {
         const key = `${row.id}:${occurrence.occurrence_date}`;
         const override = overrideMap.get(key);
-        if (override && (override.actual_date < from || override.actual_date > to)) continue;
+        if (override && ((from && override.actual_date < from) || (to && override.actual_date > to))) continue;
         const item = override ? {
           ...occurrence,
           original_occurrence_date: occurrence.occurrence_date,
@@ -89,7 +106,7 @@ class ScheduleService {
     }
     for (const override of overrides) {
       const key = `${override.schedule_id}:${override.occurrence_date}`;
-      if (seen.has(key) || override.actual_date < from || override.actual_date > to) continue;
+      if (seen.has(key) || (from && override.actual_date < from) || (to && override.actual_date > to)) continue;
       const row = rows.find((item) => item.id === override.schedule_id);
       if (!row) continue;
       result.push({
